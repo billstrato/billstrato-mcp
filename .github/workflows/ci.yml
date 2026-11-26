@@ -1,5 +1,5 @@
 # CI for the public billstrato-mcp repository (this folder becomes the repository root).
-# Needs @billstrato/sdk on npm (publish billstrato-js first).
+# Until @billstrato/sdk is on npm, the SDK is built from github.com/billstrato/billstrato-js.
 name: ci
 on:
   push:
@@ -16,6 +16,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      - name: The SDK from GitHub while it is not on npm yet
+        run: |
+          if ! npm view "@billstrato/sdk@^0.1.0" version >/dev/null 2>&1; then
+            git clone --depth 1 https://github.com/billstrato/billstrato-js ../billstrato-js
+            (cd ../billstrato-js && npm ci --no-audit --no-fund && npm run build)
+            npm pkg set "dependencies.@billstrato/sdk=file:../billstrato-js"
+          fi
       - run: npm install --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
