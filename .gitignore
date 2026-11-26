@@ -1,0 +1,3 @@
+node_modules/
+dist/
+.bundle-docs.mjs

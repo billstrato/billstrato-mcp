@@ -1,0 +1,46 @@
+// Copies the agent docs (llms-full.txt, atlas.json, openapi.json) from the
+// website's sources into data/, so the server answers offline and in the
+// version it was released with. Run inside the Billstrato monorepo:
+//
+//   node scripts/bundle-docs.mjs
+//
+// It bundles website/src/agent/build.ts with the website's esbuild and runs it.
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const website = resolve(here, "../../../website");
+const esbuild = createRequire(resolve(website, "package.json"))("esbuild");
+const out = resolve(here, "../data");
+const tmp = resolve(here, "../.bundle-docs.mjs");
+
+await esbuild.build({
+  stdin: {
+    contents: `export { agentFiles } from "./src/agent/build.ts";`,
+    resolveDir: website,
+    loader: "ts",
+  },
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  outfile: tmp,
+  logLevel: "warning",
+});
+try {
+  const { agentFiles } = await import(pathToFileURL(tmp).href);
+  const markdown = (slug) => {
+    try {
+      return readFileSync(resolve(website, "src/docs", `${slug}.md`), "utf8");
+    } catch {
+      return undefined;
+    }
+  };
+  const files = agentFiles(markdown);
+  mkdirSync(out, { recursive: true });
+  for (const name of ["llms-full.txt", "atlas.json", "openapi.json", "llms.txt"]) writeFileSync(resolve(out, name), files[name]);
+  console.log(`data/: ${Object.keys(files).length} agent files read, 4 bundled`);
+} finally {
+  rmSync(tmp, { force: true });
+}

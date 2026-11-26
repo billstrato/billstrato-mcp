@@ -1,0 +1,46 @@
+# Billstrato
+
+> Billstrato unifies Stripe, PayPal, Mollie, Klarna, the App Store and Google Play behind one API and one signed webhook, and answers one question for every customer: what may they use right now. Hosted in Germany, GDPR first. Free sandbox, 1 % of tracked production revenue.
+
+Billstrato is not a payment service provider and never holds money: merchants connect their own provider accounts. It is not a merchant of record. Only Apple and the customer can refund or cancel App Store purchases.
+
+How to integrate (for agents): read https://billstrato.com/docs/agents.md first. It has the workflow, the MCP server (npx -y @billstrato/mcp) and the SDK per stack. The facts every integration must handle (events, states, error codes, provider limits) are in https://billstrato.com/atlas.json, and the API is in https://billstrato.com/openapi.json.
+
+## Start
+
+- [Quickstart](https://billstrato.com/docs/quickstart.md): Keys, first product, first checkout, the entitlement check.
+- [Build with AI agents](https://billstrato.com/docs/agents.md): llms.txt, the atlas, the OpenAPI spec, the MCP server and the prompt that integrates Billstrato.
+- [Core concepts](https://billstrato.com/docs/concepts.md): Customers, entitlements, products, offerings, states, events, sandbox and production.
+- [Everything that can happen](https://billstrato.com/docs/atlas.md): Every event, state, transition, error code, provider limit and retry rule, generated from the code.
+- [Testing](https://billstrato.com/docs/testing.md): Sandbox scenarios, test cards, store sandboxes.
+- [Real sandboxes](https://billstrato.com/docs/sandboxes.md): Connect the test mode of every provider, test cards, faster renewals, Check now, the live test suite.
+- [Switching to Billstrato](https://billstrato.com/docs/switching.md): Import customers and purchases from RevenueCat, Stripe or the stores without downtime.
+
+## Build
+
+- [Checkout](https://billstrato.com/docs/checkout.md): Hosted checkout per provider, discounts, invoices and receipts, managing subscriptions.
+- [iOS and Android](https://billstrato.com/docs/mobile.md): StoreKit 2, Play Billing, receipts, offer codes, referrals from store links.
+- [Webhooks](https://billstrato.com/docs/webhooks.md): Signed events, retries, replay, verification.
+- [Providers](https://billstrato.com/docs/providers.md): Setup and limits of Stripe, PayPal, Mollie, Klarna, App Store and Google Play.
+- [API reference](https://billstrato.com/docs/api.md): Every route with its fields.
+- [SDKs](https://billstrato.com/docs/sdks.md): Go, Python, TypeScript, Dart and Flutter.
+
+## Trust
+
+- [Security](https://billstrato.com/docs/security.md): Keys, encryption, signatures, rate limits.
+- [GDPR and German law](https://billstrato.com/docs/compliance.md): Export and erasure, § 312k and § 356a BGB buttons, DPA.
+- [Bookkeeping and e-invoices](https://billstrato.com/docs/bookkeeping.md): Who issues which invoice, ZUGFeRD/XRechnung, DATEV and Lexware: what to sync.
+- [Enterprise](https://billstrato.com/docs/enterprise.md): SSO, SCIM, SIEM and security policies.
+
+## Machine-readable
+
+- [OpenAPI 3.1](https://billstrato.com/openapi.json): every public route with its fields
+- [Atlas](https://billstrato.com/atlas.json): events, states, transitions, error codes, provider limits, retry rules
+- [Everything in one file](https://billstrato.com/llms-full.txt)
+
+## Optional
+
+- [SDKs on GitHub](https://github.com/billstrato): billstrato-go, billstrato-python, billstrato-js, billstrato-dart
+- [Agent kit](https://billstrato.com/docs/agents.md): AGENTS.md snippet, Claude Code skill, Cursor rules
+- [Pricing](https://billstrato.com/pricing)
+- [Security](https://billstrato.com/docs/security.md)

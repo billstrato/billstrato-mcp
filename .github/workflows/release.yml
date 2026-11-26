@@ -1,0 +1,27 @@
+# A tag vX.Y.Z publishes @billstrato/mcp to npm with provenance (npm trusted publishing, OIDC).
+# One-time setup on npmjs.com: package settings -> Trusted publisher -> GitHub Actions,
+# organization "billstrato", repository "billstrato-mcp", workflow "release.yml".
+# npm only allows this for a package that exists: publish 0.1.0 once by hand (npm publish --access public).
+name: release
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: npm 11.5+ for trusted publishing
+        run: npm install -g npm@latest
+      - name: The tag matches the version
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - run: npm install --no-audit --no-fund
+      - run: npm run typecheck && npm test && npm run build
+      - run: npm publish --provenance --access public

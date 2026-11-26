@@ -1,0 +1,4531 @@
+{
+  "about": "Everything that can happen in Billstrato: events, states, transitions, error codes, provider limits and delivery rules. Facts are generated from the server code; explanations are kept beside them and tested for completeness.",
+  "api_version": "2026-11-01",
+  "docs": "https://billstrato.com/docs/atlas",
+  "webhooks": {
+    "envelope": [
+      "api_version",
+      "created_at",
+      "data",
+      "environment",
+      "id",
+      "project_id",
+      "type"
+    ],
+    "signature": "Billstrato-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of \"<t>.<raw body>\"> (one v1 per valid secret while a rotated secret is still valid)",
+    "retry_after_seconds": [
+      10,
+      60,
+      600,
+      3600,
+      21600,
+      86400
+    ],
+    "rules": [
+      "Every event has a stable id; deliveries are at least once. Store the id and skip repeats.",
+      "Events are not ordered and endpoints receive in parallel; use the state inside the event (or fetch /customers/info) instead of counting on order.",
+      "Answer 2xx quickly (a delivery times out after 15 seconds) and do slow work afterwards; anything else is retried on the schedule below. After the last attempt the delivery is dead and can be replayed from the console or the API.",
+      "Verify the Billstrato-Signature header before trusting a body (the SDKs have verifyWebhook / VerifySignature).",
+      "After a secret rotation the old secret keeps signing for 24 hours, so both v1 values appear."
+    ]
+  },
+  "events": [
+    {
+      "type": "catalog.sync_failed",
+      "when": "A price could not be mirrored to a provider",
+      "data": "price_id, provider, error, action?",
+      "note": "A price could not be created or deactivated at a provider after all retries. Fix the cause, then retry sync in the console."
+    },
+    {
+      "type": "chargeback.succeeded",
+      "when": "Money was charged back",
+      "data": "customer, transaction (kind chargeback)",
+      "note": null
+    },
+    {
+      "type": "chargeback_reversal.succeeded",
+      "when": "A chargeback was reversed",
+      "data": "customer, transaction (kind chargeback_reversal)",
+      "note": null
+    },
+    {
+      "type": "checkout.completed",
+      "when": "A hosted checkout finished",
+      "data": "customer, checkout {id, provider, status, total_minor, currency, metadata}",
+      "note": null
+    },
+    {
+      "type": "checkout.expired",
+      "when": "The checkout was abandoned",
+      "data": "customer, checkout {id, provider, status, total_minor, currency, metadata}",
+      "note": null
+    },
+    {
+      "type": "checkout.failed",
+      "when": "The checkout failed",
+      "data": "customer, checkout {id, provider, status, total_minor, currency, metadata}",
+      "note": null
+    },
+    {
+      "type": "checkout.processing",
+      "when": "Paid with a delayed method",
+      "data": "customer, checkout {id, provider, status, total_minor, currency, metadata}",
+      "note": null
+    },
+    {
+      "type": "credits.consumed",
+      "when": "Credits were spent",
+      "data": "customer, entitlement, delta, balance, reason",
+      "note": null
+    },
+    {
+      "type": "credits.deducted",
+      "when": "Credits were taken back",
+      "data": "customer, entitlement, delta, balance, reason",
+      "note": null
+    },
+    {
+      "type": "credits.granted",
+      "when": "Credits were added",
+      "data": "customer, entitlement, delta, balance, reason",
+      "note": null
+    },
+    {
+      "type": "customer.entitlements_changed",
+      "when": "What the customer may use changed. Listen to this if you listen to only one event.",
+      "data": "customer, active[], granted[], revoked[]",
+      "note": "The one event to listen to: the full list of what the customer may use now."
+    },
+    {
+      "type": "customer.erased",
+      "when": "Personal data was erased",
+      "data": "customer {id}",
+      "note": "Delete your own copy of the person's data too."
+    },
+    {
+      "type": "customer.merged",
+      "when": "An anonymous customer was merged",
+      "data": "from (anonymous customer), customer (the account it was merged into)",
+      "note": null
+    },
+    {
+      "type": "customer.product_changed",
+      "when": "This customer's access changes because a product changed (when you asked to tell them)",
+      "data": "customer, product, policy (apply_now, at_renewal, keep), granted[], revoked[]",
+      "note": null
+    },
+    {
+      "type": "customer.purchase_shared",
+      "when": "A purchase is now shared with another customer",
+      "data": "from, to",
+      "note": null
+    },
+    {
+      "type": "customer.purchase_transferred",
+      "when": "A purchase moved to another customer",
+      "data": "from, to, source (subscription or order), source_id",
+      "note": null
+    },
+    {
+      "type": "discount.redeemed",
+      "when": "A store reported a purchase that used one of your promotion code offers",
+      "data": "customer, discount {code, store, offer}, subscription",
+      "note": null
+    },
+    {
+      "type": "legal.cancellation_received",
+      "when": "Cancellation button used",
+      "data": "legal_request {id, reference, kind, received_at, matched_subscription, order}",
+      "note": "§ 312k / § 356a BGB declarations. Confirm and execute them in the console or with POST /legal/resolve."
+    },
+    {
+      "type": "legal.withdrawal_received",
+      "when": "Withdrawal button used",
+      "data": "legal_request {id, reference, kind, received_at, matched_subscription, order}",
+      "note": "§ 312k / § 356a BGB declarations. Confirm and execute them in the console or with POST /legal/resolve."
+    },
+    {
+      "type": "order.canceled",
+      "when": "The order was canceled",
+      "data": "customer, order {id, provider, status, total_minor, currency, items[], paid_at, …}",
+      "note": null
+    },
+    {
+      "type": "order.dispute_won",
+      "when": "The dispute was won",
+      "data": "customer, order {id, provider, status, total_minor, currency, items[], paid_at, …}",
+      "note": null
+    },
+    {
+      "type": "order.disputed",
+      "when": "The order is disputed",
+      "data": "customer, order {id, provider, status, total_minor, currency, items[], paid_at, …}",
+      "note": null
+    },
+    {
+      "type": "order.duplicate",
+      "when": "A second paid order for a lifetime product the customer already owns. Refund one if it was a mistake",
+      "data": "customer, order, product, hint",
+      "note": "A lifetime product was bought twice. Nothing is refunded automatically."
+    },
+    {
+      "type": "order.failed",
+      "when": "The payment failed",
+      "data": "customer, order {id, provider, status, total_minor, currency, items[], paid_at, …}",
+      "note": null
+    },
+    {
+      "type": "order.paid",
+      "when": "One-time purchase paid",
+      "data": "customer, order {id, provider, status, total_minor, currency, items[], paid_at, …}",
+      "note": null
+    },
+    {
+      "type": "order.partially_refunded",
+      "when": "Part of the order was refunded",
+      "data": "customer, order {id, provider, status, total_minor, currency, items[], paid_at, …}",
+      "note": null
+    },
+    {
+      "type": "order.pending",
+      "when": "One-time purchase waiting for payment",
+      "data": "customer, order {id, provider, status, total_minor, currency, items[], paid_at, …}",
+      "note": null
+    },
+    {
+      "type": "order.refunded",
+      "when": "The order was refunded",
+      "data": "customer, order {id, provider, status, total_minor, currency, items[], paid_at, …}",
+      "note": null
+    },
+    {
+      "type": "payment.failed",
+      "when": "The payment failed",
+      "data": "customer, transaction {id, kind, status, amount_minor, currency, tax_minor, provider, receipt_url?, invoice_url?, occurred_at}",
+      "note": null
+    },
+    {
+      "type": "payment.pending",
+      "when": "Money is on the way",
+      "data": "customer, transaction {id, kind, status, amount_minor, currency, tax_minor, provider, receipt_url?, invoice_url?, occurred_at}",
+      "note": null
+    },
+    {
+      "type": "payment.succeeded",
+      "when": "Money arrived",
+      "data": "customer, transaction {id, kind, status, amount_minor, currency, tax_minor, provider, receipt_url?, invoice_url?, occurred_at}",
+      "note": null
+    },
+    {
+      "type": "product.entitlements_changed",
+      "when": "A product unlocks something else now; says what happens to existing owners",
+      "data": "product, entitlements_before[], entitlements_after[], policy, owners {subscribers, buyers}",
+      "note": null
+    },
+    {
+      "type": "referral.attributed",
+      "when": "A customer came through a referral",
+      "data": "referrer, referee",
+      "note": null
+    },
+    {
+      "type": "referral.rewarded",
+      "when": "Referral rewards were booked",
+      "data": "referral {id, referrer_id, referee_id, entitlement}",
+      "note": null
+    },
+    {
+      "type": "refund.failed",
+      "when": "A refund failed",
+      "data": "customer, transaction (kind refund)",
+      "note": null
+    },
+    {
+      "type": "refund.pending",
+      "when": "A refund is on the way",
+      "data": "customer, transaction (kind refund)",
+      "note": null
+    },
+    {
+      "type": "refund.requested",
+      "when": "A customer asked Apple for a refund; Apple asked how much was used. answered says whether Billstrato replied",
+      "data": "customer, transaction, request {provider, reason}",
+      "note": "Apple asks how much of a consumable was used before it decides a refund. Billstrato answers when the project allows it."
+    },
+    {
+      "type": "refund.succeeded",
+      "when": "A refund was paid",
+      "data": "customer, transaction (kind refund)",
+      "note": null
+    },
+    {
+      "type": "subscription.action_required",
+      "when": "A renewal waits for the customer to confirm the payment (3-D Secure). Send them to hosted_invoice_url",
+      "data": "customer, subscription, hosted_invoice_url",
+      "note": "The bank asks the customer to confirm a renewal (3-D Secure). Send them to hosted_invoice_url, or access ends after the grace period."
+    },
+    {
+      "type": "subscription.activated",
+      "when": "The first paid period began",
+      "data": "customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …}",
+      "note": null
+    },
+    {
+      "type": "subscription.billing_recovered",
+      "when": "The payment problem is solved",
+      "data": "customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …}",
+      "note": null
+    },
+    {
+      "type": "subscription.canceled",
+      "when": "Auto-renew is off, access continues until the period ends",
+      "data": "customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …}",
+      "note": null
+    },
+    {
+      "type": "subscription.duplicate",
+      "when": "A second renewing subscription for the same access, usually from another store. Refund or cancel one",
+      "data": "customer, subscription (the new one), existing (the one already renewing), hint",
+      "note": "A store accepted a second paid subscription for the same access. Billstrato cannot stop store purchases; refund or cancel one."
+    },
+    {
+      "type": "subscription.expired",
+      "when": "Ended",
+      "data": "customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …}",
+      "note": null
+    },
+    {
+      "type": "subscription.extended",
+      "when": "The period was extended for free",
+      "data": "customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …}",
+      "note": null
+    },
+    {
+      "type": "subscription.grace_period_entered",
+      "when": "A renewal failed, access continues while the provider retries",
+      "data": "customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …}",
+      "note": null
+    },
+    {
+      "type": "subscription.paused",
+      "when": "Paused, no access",
+      "data": "customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …}",
+      "note": null
+    },
+    {
+      "type": "subscription.payment_failed",
+      "when": "A renewal failed and access ended",
+      "data": "customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …}",
+      "note": null
+    },
+    {
+      "type": "subscription.pending",
+      "when": "Waiting for the first payment, for example SEPA or 3-D Secure",
+      "data": "customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …}",
+      "note": null
+    },
+    {
+      "type": "subscription.price_change_accepted",
+      "when": "The customer agreed to the new price",
+      "data": "customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases)",
+      "note": null
+    },
+    {
+      "type": "subscription.price_change_applied",
+      "when": "The subscription renews at the new price from now on",
+      "data": "customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases)",
+      "note": null
+    },
+    {
+      "type": "subscription.price_change_declined",
+      "when": "The customer did not agree; the subscription ends with the paid period",
+      "data": "customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases)",
+      "note": null
+    },
+    {
+      "type": "subscription.price_change_pending",
+      "when": "The store asked the customer to agree to a new price",
+      "data": "customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases)",
+      "note": null
+    },
+    {
+      "type": "subscription.price_change_scheduled",
+      "when": "A price migration was planned for this subscription; tell the customer (consent_url for increases)",
+      "data": "customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases)",
+      "note": null
+    },
+    {
+      "type": "subscription.product_changed",
+      "when": "Upgraded, downgraded or crossgraded",
+      "data": "customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …}",
+      "note": null
+    },
+    {
+      "type": "subscription.reactivated",
+      "when": "Bought again after it ended",
+      "data": "customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …}",
+      "note": null
+    },
+    {
+      "type": "subscription.renewed",
+      "when": "A new period was paid",
+      "data": "customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …}",
+      "note": null
+    },
+    {
+      "type": "subscription.replaced",
+      "when": "Replaced by a newer purchase",
+      "data": "customer, subscription (the old one), replaced_by (id of the new one)",
+      "note": null
+    },
+    {
+      "type": "subscription.resumed",
+      "when": "Active again after a pause",
+      "data": "customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …}",
+      "note": null
+    },
+    {
+      "type": "subscription.revoked",
+      "when": "Taken back after a refund or family sharing change",
+      "data": "customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …}",
+      "note": null
+    },
+    {
+      "type": "subscription.trial_converted",
+      "when": "A trial became a paid subscription",
+      "data": "customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …}",
+      "note": null
+    },
+    {
+      "type": "subscription.trial_ending",
+      "when": "The free trial ends in about three days",
+      "data": "customer, subscription, trial_end",
+      "note": "Stripe sends it three days before a trial ends."
+    },
+    {
+      "type": "subscription.trial_started",
+      "when": "A free trial began",
+      "data": "customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …}",
+      "note": null
+    },
+    {
+      "type": "subscription.uncanceled",
+      "when": "Auto-renew is on again",
+      "data": "customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …}",
+      "note": null
+    }
+  ],
+  "subscription_states": [
+    {
+      "state": "pending",
+      "access": false,
+      "meaning": "Created, the first payment is not confirmed yet (SEPA, 3-D Secure, bank transfer).",
+      "app": "Show 'payment in progress'. No access yet."
+    },
+    {
+      "state": "trialing",
+      "access": true,
+      "meaning": "In a free trial.",
+      "app": "Unlock. Remind before trial_end if you like."
+    },
+    {
+      "state": "active",
+      "access": true,
+      "meaning": "Paid for the current period.",
+      "app": "Unlock."
+    },
+    {
+      "state": "grace_period",
+      "access": true,
+      "meaning": "A renewal failed; the provider retries and access continues until grace ends.",
+      "app": "Unlock, and ask the customer to update the payment method (manage link)."
+    },
+    {
+      "state": "past_due",
+      "access": false,
+      "meaning": "Retries failed or grace ended; the provider may still collect.",
+      "app": "Lock. Offer the manage link to fix payment."
+    },
+    {
+      "state": "paused",
+      "access": false,
+      "meaning": "Collection paused by the customer or merchant.",
+      "app": "Lock until resumed."
+    },
+    {
+      "state": "expired",
+      "access": false,
+      "meaning": "Ended: canceled and the period ran out, or never paid.",
+      "app": "Lock. Offer to subscribe again."
+    },
+    {
+      "state": "revoked",
+      "access": false,
+      "meaning": "Taken back: refund, chargeback, Family Sharing ended, or Apple revoked it.",
+      "app": "Lock immediately."
+    }
+  ],
+  "transitions": [
+    {
+      "from": "new",
+      "to": "pending",
+      "auto_renew_to": true,
+      "events": [
+        "subscription.pending"
+      ]
+    },
+    {
+      "from": "new",
+      "to": "pending",
+      "auto_renew_to": false,
+      "events": [
+        "subscription.pending"
+      ]
+    },
+    {
+      "from": "new",
+      "to": "trialing",
+      "auto_renew_to": true,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "new",
+      "to": "trialing",
+      "auto_renew_to": false,
+      "events": [
+        "subscription.trial_started",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "new",
+      "to": "active",
+      "auto_renew_to": true,
+      "events": [
+        "subscription.activated"
+      ]
+    },
+    {
+      "from": "new",
+      "to": "active",
+      "auto_renew_to": false,
+      "events": [
+        "subscription.activated",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "new",
+      "to": "grace_period",
+      "auto_renew_to": true,
+      "events": [
+        "subscription.activated",
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "new",
+      "to": "grace_period",
+      "auto_renew_to": false,
+      "events": [
+        "subscription.activated",
+        "subscription.grace_period_entered",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "new",
+      "to": "past_due",
+      "auto_renew_to": true,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "new",
+      "to": "past_due",
+      "auto_renew_to": false,
+      "events": [
+        "subscription.payment_failed",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "new",
+      "to": "paused",
+      "auto_renew_to": true,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "new",
+      "to": "paused",
+      "auto_renew_to": false,
+      "events": [
+        "subscription.paused",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "new",
+      "to": "expired",
+      "auto_renew_to": true,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "new",
+      "to": "expired",
+      "auto_renew_to": false,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "new",
+      "to": "revoked",
+      "auto_renew_to": true,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "new",
+      "to": "revoked",
+      "auto_renew_to": false,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "trialing",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "trialing",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "trialing",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "trialing",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "active",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.activated"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "active",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.activated"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "active",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.activated"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "active",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.activated"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "grace_period",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "grace_period",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "grace_period",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "grace_period",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "past_due",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "past_due",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "past_due",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "past_due",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "paused",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "paused",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "paused",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "paused",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "expired",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "expired",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "expired",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "expired",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "revoked",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "revoked",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "revoked",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "pending",
+      "to": "revoked",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "trialing",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "trialing",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "active",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.trial_converted"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "active",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.trial_converted",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "active",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.trial_converted",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "active",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.trial_converted"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "grace_period",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "grace_period",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.grace_period_entered",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "grace_period",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.grace_period_entered",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "grace_period",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "past_due",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "past_due",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.payment_failed",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "past_due",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.payment_failed",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "past_due",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "paused",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "paused",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.paused",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "paused",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.paused",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "paused",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "expired",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "expired",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "expired",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "expired",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "revoked",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "revoked",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "revoked",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "trialing",
+      "to": "revoked",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "trialing",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "trialing",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.trial_started",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "trialing",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.trial_started",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "trialing",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "active",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "active",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "grace_period",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "grace_period",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.grace_period_entered",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "grace_period",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.grace_period_entered",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "grace_period",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "past_due",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "past_due",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.payment_failed",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "past_due",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.payment_failed",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "past_due",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "paused",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "paused",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.paused",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "paused",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.paused",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "paused",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "expired",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "expired",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "expired",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "expired",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "revoked",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "revoked",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "revoked",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "active",
+      "to": "revoked",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "trialing",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "trialing",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.trial_started",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "trialing",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.trial_started",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "trialing",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "active",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.billing_recovered"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "active",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.billing_recovered",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "active",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.billing_recovered",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "active",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.billing_recovered"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "grace_period",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "grace_period",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "past_due",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "past_due",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.payment_failed",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "past_due",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.payment_failed",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "past_due",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "paused",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "paused",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.paused",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "paused",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.paused",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "paused",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "expired",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "expired",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "expired",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "expired",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "revoked",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "revoked",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "revoked",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "grace_period",
+      "to": "revoked",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "trialing",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "trialing",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.trial_started",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "trialing",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.trial_started",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "trialing",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "active",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.billing_recovered"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "active",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.billing_recovered",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "active",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.billing_recovered",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "active",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.billing_recovered"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "grace_period",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "grace_period",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.grace_period_entered",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "grace_period",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.grace_period_entered",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "grace_period",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "past_due",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "past_due",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "paused",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "paused",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.paused",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "paused",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.paused",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "paused",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "expired",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "expired",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "expired",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "expired",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "revoked",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "revoked",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "revoked",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "past_due",
+      "to": "revoked",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "trialing",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.resumed"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "trialing",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.resumed",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "trialing",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.resumed",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "trialing",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.resumed"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "active",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.resumed"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "active",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.resumed",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "active",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.resumed",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "active",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.resumed"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "grace_period",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "grace_period",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.grace_period_entered",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "grace_period",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.grace_period_entered",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "grace_period",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "past_due",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "past_due",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.payment_failed",
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "past_due",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.payment_failed",
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "past_due",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "paused",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.canceled"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "paused",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.uncanceled"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "expired",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "expired",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "expired",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "expired",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "revoked",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "revoked",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "revoked",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "paused",
+      "to": "revoked",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "trialing",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "trialing",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "trialing",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "trialing",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "active",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.reactivated"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "active",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.reactivated"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "active",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.reactivated"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "active",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.reactivated"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "grace_period",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "grace_period",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "grace_period",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "grace_period",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "past_due",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "past_due",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "past_due",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "past_due",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "paused",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "paused",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "paused",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "paused",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "revoked",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "revoked",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "revoked",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "expired",
+      "to": "revoked",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "trialing",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "trialing",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "trialing",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "trialing",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.trial_started"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "active",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.reactivated"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "active",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.reactivated"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "active",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.reactivated"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "active",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.reactivated"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "grace_period",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "grace_period",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "grace_period",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "grace_period",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.grace_period_entered"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "past_due",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "past_due",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "past_due",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "past_due",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.payment_failed"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "paused",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "paused",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "paused",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "paused",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.paused"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "expired",
+      "auto_renew_from": true,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "expired",
+      "auto_renew_from": true,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "expired",
+      "auto_renew_from": false,
+      "auto_renew_to": true,
+      "events": [
+        "subscription.expired"
+      ]
+    },
+    {
+      "from": "revoked",
+      "to": "expired",
+      "auto_renew_from": false,
+      "auto_renew_to": false,
+      "events": [
+        "subscription.expired"
+      ]
+    }
+  ],
+  "order_states": [
+    {
+      "state": "pending",
+      "meaning": "Waiting for payment (bank transfer, Klarna, SEPA)."
+    },
+    {
+      "state": "paid",
+      "meaning": "Paid; the product's entitlements are granted (lifetime) or credits booked."
+    },
+    {
+      "state": "partially_refunded",
+      "meaning": "Part was refunded; access stays."
+    },
+    {
+      "state": "refunded",
+      "meaning": "Fully refunded; lifetime access and credits are taken back (credits never below what was spent: the balance can go negative)."
+    },
+    {
+      "state": "disputed",
+      "meaning": "A chargeback is open; access is paused."
+    },
+    {
+      "state": "failed",
+      "meaning": "The payment failed."
+    },
+    {
+      "state": "canceled",
+      "meaning": "Canceled before payment."
+    }
+  ],
+  "transaction_kinds": [
+    {
+      "kind": "charge",
+      "meaning": "Money from the customer."
+    },
+    {
+      "kind": "refund",
+      "meaning": "Money back to the customer (negative amount, lowers the fee)."
+    },
+    {
+      "kind": "chargeback",
+      "meaning": "Money taken back by the bank."
+    },
+    {
+      "kind": "chargeback_reversal",
+      "meaning": "A chargeback was won; the money is back."
+    }
+  ],
+  "errors": [
+    {
+      "code": "billstrato.active_store_subscription",
+      "statuses": [
+        409
+      ],
+      "message": "This customer still has an App Store subscription that renews. Only they can cancel it, in their Apple account (Settings > Apple ID > Subscriptions). Erase again afterwards, or force it from the console.",
+      "what_to_do": "The customer still renews in the App Store; only they can cancel there. Ask them to, or erase with force=true from the console."
+    },
+    {
+      "code": "billstrato.active_subscription",
+      "statuses": [
+        409
+      ],
+      "message": "The renewal at … could not be stopped (…). Cancel it there, or force the erasure from the console.",
+      "what_to_do": "A renewal could not be stopped at the provider. Cancel it there, or force the erasure."
+    },
+    {
+      "code": "billstrato.already_customer",
+      "statuses": [
+        409
+      ],
+      "message": "The customer already paid before",
+      "what_to_do": "The referral reward only applies to new customers."
+    },
+    {
+      "code": "billstrato.already_owned",
+      "statuses": [
+        409
+      ],
+      "message": "This customer already owns this product. Restore the purchase instead of buying it again.",
+      "what_to_do": "Restore the purchase instead of selling it again."
+    },
+    {
+      "code": "billstrato.already_resolved",
+      "statuses": [
+        409
+      ],
+      "message": "This request was already resolved",
+      "what_to_do": "Nothing to do: the declaration was handled before."
+    },
+    {
+      "code": "billstrato.already_subscribed",
+      "statuses": [
+        409
+      ],
+      "message": "This customer already has a renewing subscription for this access through …. Change the plan there, or cancel it first and subscribe here when it stops renewing.",
+      "what_to_do": "The customer pays for this access elsewhere. Offer a plan change there, or wait until it stops renewing."
+    },
+    {
+      "code": "billstrato.archived_invoice_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "archived invoice not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.attributes_too_large",
+      "statuses": [
+        400
+      ],
+      "message": "attributes are limited to 16 KB",
+      "what_to_do": "Keep customer attributes under 16 KB."
+    },
+    {
+      "code": "billstrato.billing_details_required",
+      "statuses": [
+        409
+      ],
+      "message": "Enter the billing address first. It goes on every invoice.",
+      "what_to_do": "Enter the billing address on the Billing page first."
+    },
+    {
+      "code": "billstrato.billing_not_configured",
+      "statuses": [
+        404,
+        409
+      ],
+      "message": "Billing is not set up on this server",
+      "what_to_do": "This server has no Billstrato billing keys; nothing to do in the sandbox."
+    },
+    {
+      "code": "billstrato.billing_past_due",
+      "statuses": [
+        402
+      ],
+      "message": "The last Billstrato invoice could not be charged. Update the payment method on the Billing page to change production. Your customers are not affected.",
+      "what_to_do": "Update the payment method on the Billing page; production changes are blocked until the invoice is paid."
+    },
+    {
+      "code": "billstrato.billing_provider_error",
+      "statuses": [
+        502
+      ],
+      "message": "Saved, but Stripe did not take the change: …",
+      "what_to_do": "Stripe refused the change; read the message and try again."
+    },
+    {
+      "code": "billstrato.billing_required",
+      "statuses": [
+        402
+      ],
+      "message": "Add a payment method for the Billstrato fee on the Billing page before you go live. The sandbox stays free.",
+      "what_to_do": "Add a payment method on the Billing page before going live. The sandbox stays free."
+    },
+    {
+      "code": "billstrato.brand_asset_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "brand asset not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.cancel_at_provider",
+      "statuses": [
+        409
+      ],
+      "message": "Cancel this subscription at …",
+      "what_to_do": "This subscription can only be canceled at the provider named in the message (App Store, Google Play). Send the customer there with the manage link."
+    },
+    {
+      "code": "billstrato.closure_pending",
+      "statuses": [
+        409
+      ],
+      "message": "A closure is already scheduled. Cancel it first to start again",
+      "what_to_do": "Cancel the scheduled workspace closure before requesting a new one."
+    },
+    {
+      "code": "billstrato.confirm_mismatch",
+      "statuses": [
+        409
+      ],
+      "message": "Type the project's slug … to reset its sandbox",
+      "what_to_do": "Type the exact slug the message shows."
+    },
+    {
+      "code": "billstrato.connection_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "connection not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.consent_required",
+      "statuses": [
+        409
+      ],
+      "message": "A higher price needs the customer's consent: use mode opt_in",
+      "what_to_do": "Price increases need mode opt_in."
+    },
+    {
+      "code": "billstrato.credential_missing",
+      "statuses": [
+        400
+      ],
+      "message": "… is required",
+      "what_to_do": "Add the provider credential the message names."
+    },
+    {
+      "code": "billstrato.credentials_rejected",
+      "statuses": [
+        422
+      ],
+      "message": "",
+      "what_to_do": "The provider refused the credentials: check key, mode (test or live) and permissions."
+    },
+    {
+      "code": "billstrato.csv_required",
+      "statuses": [
+        400
+      ],
+      "message": "Paste or upload the CSV file",
+      "what_to_do": "Send the CSV content."
+    },
+    {
+      "code": "billstrato.customer_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "customer not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.discount_already_used",
+      "statuses": [
+        409
+      ],
+      "message": "This customer already redeemed this offer",
+      "what_to_do": "Each customer redeems an offer once."
+    },
+    {
+      "code": "billstrato.discount_currency",
+      "statuses": [
+        409
+      ],
+      "message": "This code is for …",
+      "what_to_do": "Use the code with the currency it was made for."
+    },
+    {
+      "code": "billstrato.discount_not_applicable",
+      "statuses": [
+        409
+      ],
+      "message": "This code does not apply to these items",
+      "what_to_do": "The code is limited to other products."
+    },
+    {
+      "code": "billstrato.discount_not_available_on_platform",
+      "statuses": [
+        409
+      ],
+      "message": "This code has no App Store offer. Apple only accepts its own offer codes in apps, so the merchant has to set one up.",
+      "what_to_do": "Set the code up as an App Store or Google Play offer before using it in the app."
+    },
+    {
+      "code": "billstrato.discount_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "discount not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.discount_not_synced",
+      "statuses": [
+        409
+      ],
+      "message": "The code is still being created at Stripe. Try again in a moment.",
+      "what_to_do": "Retry in a few seconds: Stripe is still creating the coupon."
+    },
+    {
+      "code": "billstrato.discount_not_valid",
+      "statuses": [
+        409
+      ],
+      "message": "This code is no longer valid",
+      "what_to_do": "The code expired, was archived or reached its limit."
+    },
+    {
+      "code": "billstrato.domain_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "domain not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.domain_not_verified",
+      "statuses": [
+        409
+      ],
+      "message": "The TXT record was not found yet. DNS changes can take a few minutes.",
+      "what_to_do": "Publish the TXT record shown in the console and verify again after a few minutes."
+    },
+    {
+      "code": "billstrato.dpa_required",
+      "statuses": [
+        403
+      ],
+      "message": "Accept the data processing agreement of your workspace first",
+      "what_to_do": "A workspace admin accepts the data processing agreement in the console first."
+    },
+    {
+      "code": "billstrato.duplicate_package",
+      "statuses": [
+        409
+      ],
+      "message": "Package identifiers must be unique in an offering",
+      "what_to_do": "Give every package in an offering its own identifier."
+    },
+    {
+      "code": "billstrato.einvoice_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "einvoice not found",
+      "what_to_do": "This fee invoice has no e-invoice: it is not issued yet, or it went to a business outside the EU, where the PDF is the invoice."
+    },
+    {
+      "code": "billstrato.email_required",
+      "statuses": [
+        400
+      ],
+      "message": "Enter an e-mail address for the confirmation",
+      "what_to_do": "Enter an e-mail address so the confirmation can be sent."
+    },
+    {
+      "code": "billstrato.entitlement_in_use",
+      "statuses": [
+        409
+      ],
+      "message": "The entitlement does not exist or is still in use",
+      "what_to_do": "Remove the entitlement from every product first."
+    },
+    {
+      "code": "billstrato.entitlement_kind_fixed",
+      "statuses": [
+        409
+      ],
+      "message": "The kind of an entitlement cannot change",
+      "what_to_do": "Create a new entitlement instead of changing its kind."
+    },
+    {
+      "code": "billstrato.entitlement_not_found",
+      "statuses": [
+        400,
+        404
+      ],
+      "message": "Entitlement … does not exist",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.entitlement_required",
+      "statuses": [
+        400
+      ],
+      "message": "Choose the entitlement the reward grants",
+      "what_to_do": "Choose the entitlement the reward grants."
+    },
+    {
+      "code": "billstrato.event_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "event not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.icon_not_square",
+      "statuses": [
+        400
+      ],
+      "message": "The icon should be about square, it is shown in a circle or a square",
+      "what_to_do": "Upload a square icon."
+    },
+    {
+      "code": "billstrato.idempotency_key_reused",
+      "statuses": [
+        422
+      ],
+      "message": "This key was used for a different booking",
+      "what_to_do": "Use a new Idempotency-Key for a different request; reuse a key only to retry the same request."
+    },
+    {
+      "code": "billstrato.idempotency_key_too_long",
+      "statuses": [
+        400
+      ],
+      "message": "Idempotency-Key is limited to 255 characters",
+      "what_to_do": "Keep Idempotency-Key under 255 characters."
+    },
+    {
+      "code": "billstrato.identified_customer_required",
+      "statuses": [
+        403
+      ],
+      "message": "Sign the customer in first: an offer code is personal",
+      "what_to_do": "Sign the customer in before handing out a personal offer code."
+    },
+    {
+      "code": "billstrato.ids_required",
+      "statuses": [
+        400
+      ],
+      "message": "Paste at least one id",
+      "what_to_do": "Send at least one id."
+    },
+    {
+      "code": "billstrato.image_too_large",
+      "statuses": [
+        400
+      ],
+      "message": "The image is too large once decoded. Use a smaller one, a logo needs about 600 pixels",
+      "what_to_do": "Upload a smaller image (about 600 pixels is enough)."
+    },
+    {
+      "code": "billstrato.import_finished",
+      "statuses": [
+        409
+      ],
+      "message": "The import has finished already",
+      "what_to_do": "Start a new import instead."
+    },
+    {
+      "code": "billstrato.import_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "import not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.inbound_event_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "The event does not exist or its payload was already deleted",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.insufficient_credits",
+      "statuses": [
+        402
+      ],
+      "message": "The balance is …, … needed",
+      "what_to_do": "Do not unlock: the balance is too low. Offer a credit pack."
+    },
+    {
+      "code": "billstrato.invalid_amount",
+      "statuses": [
+        400
+      ],
+      "message": "The amount is out of range",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_app_user_id",
+      "statuses": [
+        400
+      ],
+      "message": "app_user_id is 1 to 255 characters",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_attributes",
+      "statuses": [
+        400
+      ],
+      "message": "attributes must be a JSON object",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_chart",
+      "statuses": [
+        400
+      ],
+      "message": "chart is SKR03 or SKR04",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_code",
+      "statuses": [
+        400
+      ],
+      "message": "Codes use letters, digits, dash and underscore",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_country",
+      "statuses": [
+        400
+      ],
+      "message": "Use a two-letter country code, e.g. DE",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_credentials",
+      "statuses": [
+        400
+      ],
+      "message": "credentials must be an object of strings",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_credits",
+      "statuses": [
+        400
+      ],
+      "message": "Credit entitlements need a positive amount",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_csv",
+      "statuses": [
+        400
+      ],
+      "message": "The CSV has no header row",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_currency",
+      "statuses": [
+        400
+      ],
+      "message": "Currency must be a three letter code",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_customer_token",
+      "statuses": [
+        401
+      ],
+      "message": "The customer token is missing, expired or belongs elsewhere",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_discount",
+      "statuses": [
+        400
+      ],
+      "message": "percent_bps is required, 2000 means 20 percent",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_domain",
+      "statuses": [
+        400
+      ],
+      "message": "Enter a domain like example.com",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_email",
+      "statuses": [
+        400
+      ],
+      "message": "The e-mail address is not valid",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_environment",
+      "statuses": [
+        400
+      ],
+      "message": "environment is sandbox or production",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_event",
+      "statuses": [
+        400
+      ],
+      "message": "The event is not JSON",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_existing_owners",
+      "statuses": [
+        400
+      ],
+      "message": "existing_owners is apply_now, at_renewal or keep",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_expiry",
+      "statuses": [
+        400
+      ],
+      "message": "expires_at is the expiration date of the codes and must lie in the future",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_field",
+      "statuses": [
+        400
+      ],
+      "message": "",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_identifier",
+      "statuses": [
+        400
+      ],
+      "message": "Identifiers use lower case letters, digits, dot, dash and underscore",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_image",
+      "statuses": [
+        400
+      ],
+      "message": "The file must be sent as base64",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_image_url",
+      "statuses": [
+        400
+      ],
+      "message": "Image URLs must use https",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_interval",
+      "statuses": [
+        400
+      ],
+      "message": "Subscription prices need an interval of day, week, month or year",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_items",
+      "statuses": [
+        400
+      ],
+      "message": "A checkout has 1 to 100 items",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_kind",
+      "statuses": [
+        400
+      ],
+      "message": "kind is logo or icon",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_manage_link",
+      "statuses": [
+        401
+      ],
+      "message": "This link is invalid or expired. Ask for a new one in the app.",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_month",
+      "statuses": [
+        400
+      ],
+      "message": "Use YYYY-MM",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_offer_codes",
+      "statuses": [
+        400
+      ],
+      "message": "…",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_options",
+      "statuses": [
+        400
+      ],
+      "message": "options must be an object",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_origin",
+      "statuses": [
+        400
+      ],
+      "message": "Origins look like https://example.com",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_payload",
+      "statuses": [
+        400
+      ],
+      "message": "The webhook body is not JSON",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_payment_method",
+      "statuses": [
+        400
+      ],
+      "message": "Unknown payment method",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_period",
+      "statuses": [
+        400
+      ],
+      "message": "from and to are days (YYYY-MM-DD), at most one year apart",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_preset",
+      "statuses": [
+        400
+      ],
+      "message": "Unknown key preset",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_price",
+      "statuses": [
+        400
+      ],
+      "message": "The price is not recurring",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_publishable_key",
+      "statuses": [
+        401
+      ],
+      "message": "The publishable key is missing or was revoked",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_quantity",
+      "statuses": [
+        400
+      ],
+      "message": "The quantity is out of range",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_receipt",
+      "statuses": [
+        400
+      ],
+      "message": "The app receipt cannot be read",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_redirect_url",
+      "statuses": [
+        400
+      ],
+      "message": "Redirect URLs must use https or an app link",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_request",
+      "statuses": [
+        400
+      ],
+      "message": "Send subscription_uuid or order_uuid",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_return_url",
+      "statuses": [
+        400
+      ],
+      "message": "return_url must be an http(s) URL of at most … characters",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_scope",
+      "statuses": [
+        400
+      ],
+      "message": "data_scope is customers or platform",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_signature",
+      "statuses": [
+        400,
+        401
+      ],
+      "message": "The webhook signature is invalid",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_source",
+      "statuses": [
+        400
+      ],
+      "message": "Unknown import source",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_status",
+      "statuses": [
+        400
+      ],
+      "message": "status is open, resolved or withdrawn",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_store_offer",
+      "statuses": [
+        400
+      ],
+      "message": "…",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_totp_code",
+      "statuses": [
+        401
+      ],
+      "message": "The authenticator code is not correct",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_translations",
+      "statuses": [
+        400
+      ],
+      "message": "translations is an object of texts",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_url",
+      "statuses": [
+        400
+      ],
+      "message": "The forwarding URL must be a valid https URL",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_uuid",
+      "statuses": [
+        400
+      ],
+      "message": "An id in the request is not a UUID",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_vat_id",
+      "statuses": [
+        400
+      ],
+      "message": "This does not look like a VAT id of …, e.g. …123456789",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_webhook_url",
+      "statuses": [
+        400
+      ],
+      "message": "The webhook URL is not valid",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.key_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "key not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.key_scope",
+      "statuses": [
+        403
+      ],
+      "message": "The key belongs to another workspace",
+      "what_to_do": "Use a key of the same workspace."
+    },
+    {
+      "code": "billstrato.last_tenant_admin",
+      "statuses": [
+        409
+      ],
+      "message": "A workspace needs at least one admin",
+      "what_to_do": "Make someone else admin first."
+    },
+    {
+      "code": "billstrato.legal_request_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "legal request not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.member_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "member not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.member_removed",
+      "statuses": [
+        409
+      ],
+      "message": "This member was removed",
+      "what_to_do": "The person was removed; invite them again."
+    },
+    {
+      "code": "billstrato.migration_not_open",
+      "statuses": [
+        409
+      ],
+      "message": "This migration is done, canceled or unknown",
+      "what_to_do": "The price migration is finished or canceled."
+    },
+    {
+      "code": "billstrato.missing_entitlement",
+      "statuses": [
+        403
+      ],
+      "message": "Single sign-on is not part of this workspace's contract",
+      "what_to_do": "The workspace's contract does not include this enterprise feature; talk to Billstrato."
+    },
+    {
+      "code": "billstrato.mixed_currencies",
+      "statuses": [
+        400
+      ],
+      "message": "All items must share one currency",
+      "what_to_do": "Use one currency per checkout."
+    },
+    {
+      "code": "billstrato.mixed_items",
+      "statuses": [
+        400
+      ],
+      "message": "Subscriptions and one-time items need separate checkouts",
+      "what_to_do": "Sell subscriptions and one-time items in separate checkouts."
+    },
+    {
+      "code": "billstrato.month_not_over",
+      "statuses": [
+        400
+      ],
+      "message": "… is not over yet",
+      "what_to_do": "Wait until the month has ended."
+    },
+    {
+      "code": "billstrato.name_mismatch",
+      "statuses": [
+        400
+      ],
+      "message": "Type the name of the workspace exactly as shown",
+      "what_to_do": "Type the workspace name exactly as shown."
+    },
+    {
+      "code": "billstrato.no_closure",
+      "statuses": [
+        409
+      ],
+      "message": "No closure is scheduled",
+      "what_to_do": "Nothing to cancel."
+    },
+    {
+      "code": "billstrato.no_offer_code_pool",
+      "statuses": [
+        409
+      ],
+      "message": "Set this discount up as an App Store offer code pool first",
+      "what_to_do": "Set the discount up as an App Store offer code pool first."
+    },
+    {
+      "code": "billstrato.no_price_change",
+      "statuses": [
+        404
+      ],
+      "message": "There is no open price change for this subscription",
+      "what_to_do": "There is nothing to decide for this subscription."
+    },
+    {
+      "code": "billstrato.no_product",
+      "statuses": [
+        409
+      ],
+      "message": "Create a … with a price first",
+      "what_to_do": "Create the product kind the message names, with a price, then play the scenario."
+    },
+    {
+      "code": "billstrato.no_provider",
+      "statuses": [
+        409
+      ],
+      "message": "Connect a provider that can sell this first",
+      "what_to_do": "Connect a provider that can sell this kind of product in this environment."
+    },
+    {
+      "code": "billstrato.no_provider_account",
+      "statuses": [
+        409
+      ],
+      "message": "Stripe does not know this customer yet",
+      "what_to_do": "The customer has not bought through Stripe yet, so there is no portal."
+    },
+    {
+      "code": "billstrato.not_a_credit_balance",
+      "statuses": [
+        400
+      ],
+      "message": "… is not a credit balance",
+      "what_to_do": "Use an entitlement of kind credits."
+    },
+    {
+      "code": "billstrato.not_anonymous",
+      "statuses": [
+        409
+      ],
+      "message": "Only anonymous customers can be merged into another account",
+      "what_to_do": "Only anonymous customers can be merged into an account."
+    },
+    {
+      "code": "billstrato.not_refundable",
+      "statuses": [
+        409
+      ],
+      "message": "Only successful charges can be refunded",
+      "what_to_do": "Only successful charges can be refunded."
+    },
+    {
+      "code": "billstrato.nothing_to_decide",
+      "statuses": [
+        409
+      ],
+      "message": "This price change needs no answer",
+      "what_to_do": "This price change needs no answer."
+    },
+    {
+      "code": "billstrato.notice_too_short",
+      "statuses": [
+        400
+      ],
+      "message": "Give customers at least 30 days notice",
+      "what_to_do": "Pick an effective date at least 30 days ahead."
+    },
+    {
+      "code": "billstrato.objection_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "objection not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.objection_period_over",
+      "statuses": [
+        409
+      ],
+      "message": "This sub-processor is already in effect; objections are possible until it starts",
+      "what_to_do": "The sub-processor is already in effect."
+    },
+    {
+      "code": "billstrato.offer_code_budget",
+      "statuses": [
+        409
+      ],
+      "message": "This quarter already has … of … codes ordered",
+      "what_to_do": "This quarter's offer code budget is used up; raise it or wait."
+    },
+    {
+      "code": "billstrato.offer_codes_exhausted",
+      "statuses": [
+        409
+      ],
+      "message": "No offer code is available right now. Try again tomorrow.",
+      "what_to_do": "No offer code is left right now; try again tomorrow or order more."
+    },
+    {
+      "code": "billstrato.offering_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "offering not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.order_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "order not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.origin_not_allowed",
+      "statuses": [
+        403
+      ],
+      "message": "This origin is not allowed for the publishable key",
+      "what_to_do": "Add the web origin to the publishable key's allowed origins."
+    },
+    {
+      "code": "billstrato.payload_too_large",
+      "statuses": [
+        413
+      ],
+      "message": "The webhook body is too large",
+      "what_to_do": "The provider sent a body over the limit; nothing to do on your side."
+    },
+    {
+      "code": "billstrato.price_archived",
+      "statuses": [
+        409
+      ],
+      "message": "… is no longer sold",
+      "what_to_do": "Sell the product's current price instead."
+    },
+    {
+      "code": "billstrato.price_mismatch",
+      "statuses": [
+        400
+      ],
+      "message": "The new price must have the same currency and billing period",
+      "what_to_do": "Migrate only between prices with the same currency and billing period."
+    },
+    {
+      "code": "billstrato.price_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "price not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.price_required",
+      "statuses": [
+        403
+      ],
+      "message": "Clients can only buy catalog prices",
+      "what_to_do": "Clients can only buy catalog prices; create the price in the catalog."
+    },
+    {
+      "code": "billstrato.product_kind_fixed",
+      "statuses": [
+        409
+      ],
+      "message": "The kind of a product cannot change",
+      "what_to_do": "Create a new product instead of changing its kind."
+    },
+    {
+      "code": "billstrato.product_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "product not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.project_archived",
+      "statuses": [
+        403
+      ],
+      "message": "The project of this key is archived",
+      "what_to_do": "Use a key of an active project."
+    },
+    {
+      "code": "billstrato.project_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "project not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.project_required",
+      "statuses": [
+        400
+      ],
+      "message": "project_uuid and environment are required",
+      "what_to_do": "Send project_uuid and environment, or use a project-bound key."
+    },
+    {
+      "code": "billstrato.provider_cannot",
+      "statuses": [
+        409
+      ],
+      "message": "… is not available",
+      "what_to_do": "The provider does not offer this action (see provider limits). Do it at the provider or choose another provider."
+    },
+    {
+      "code": "billstrato.provider_error",
+      "statuses": [
+        502
+      ],
+      "message": "The provider could not confirm the webhook",
+      "what_to_do": "The provider failed; read the message. Retry later for timeouts."
+    },
+    {
+      "code": "billstrato.provider_not_connected",
+      "statuses": [
+        409
+      ],
+      "message": "Google Play is not connected in …",
+      "what_to_do": "Connect the provider in this environment first."
+    },
+    {
+      "code": "billstrato.provider_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "provider not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.public_mailbox_domain",
+      "statuses": [
+        400
+      ],
+      "message": "Public mailbox domains cannot be used for single sign-on",
+      "what_to_do": "Use your company's own domain for single sign-on."
+    },
+    {
+      "code": "billstrato.purchase_belongs_to_other_customer",
+      "statuses": [
+        409
+      ],
+      "message": "This purchase already belongs to another customer",
+      "what_to_do": "The project's restore policy refuses transfers; change it in Settings or restore on the original account."
+    },
+    {
+      "code": "billstrato.rate_limited",
+      "statuses": [
+        429
+      ],
+      "message": "Too many webhooks for this connection. The provider retries.",
+      "what_to_do": "Wait for Retry-After seconds, then retry with the same Idempotency-Key."
+    },
+    {
+      "code": "billstrato.reauth_unavailable",
+      "statuses": [
+        403
+      ],
+      "message": "Turn on a second factor first: closing a workspace needs a fresh proof that it is you",
+      "what_to_do": "Turn on a second factor first."
+    },
+    {
+      "code": "billstrato.referral_code_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "referral code not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.referral_code_required",
+      "statuses": [
+        400
+      ],
+      "message": "Send referral_code or install_referrer",
+      "what_to_do": "Send referral_code or install_referrer."
+    },
+    {
+      "code": "billstrato.refund_too_large",
+      "statuses": [
+        409
+      ],
+      "message": "Only … … can still be refunded",
+      "what_to_do": "Refund at most the amount the message names."
+    },
+    {
+      "code": "billstrato.remove_self",
+      "statuses": [
+        409
+      ],
+      "message": "You cannot remove yourself. Another admin can.",
+      "what_to_do": "Another admin removes you."
+    },
+    {
+      "code": "billstrato.request_in_progress",
+      "statuses": [
+        409
+      ],
+      "message": "The first request with this Idempotency-Key is still running",
+      "what_to_do": "Wait a moment and retry: the first request with this Idempotency-Key is still running."
+    },
+    {
+      "code": "billstrato.revenuecat_key_required",
+      "statuses": [
+        400
+      ],
+      "message": "A RevenueCat secret API key (v2, sk_…) and the project id are needed",
+      "what_to_do": "Send a RevenueCat v2 secret key and the project id."
+    },
+    {
+      "code": "billstrato.role_not_assignable",
+      "statuses": [
+        403
+      ],
+      "message": "You cannot hand out this role",
+      "what_to_do": "Choose a workspace role you may hand out."
+    },
+    {
+      "code": "billstrato.same_price",
+      "statuses": [
+        400
+      ],
+      "message": "Choose a different new price",
+      "what_to_do": "Choose a different new price."
+    },
+    {
+      "code": "billstrato.sandbox_customer_limit",
+      "statuses": [
+        403
+      ],
+      "message": "The sandbox holds up to … customers per project. Erase test customers, or go to production.",
+      "what_to_do": "Erase test customers or move to production."
+    },
+    {
+      "code": "billstrato.sandbox_only",
+      "statuses": [
+        403
+      ],
+      "message": "Scenarios only run in the sandbox",
+      "what_to_do": "Scenarios run only with sandbox keys."
+    },
+    {
+      "code": "billstrato.scenario_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "scenario not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.self_referral",
+      "statuses": [
+        409
+      ],
+      "message": "Customers cannot refer themselves",
+      "what_to_do": "Customers cannot refer themselves."
+    },
+    {
+      "code": "billstrato.service_key_scope_escalation",
+      "statuses": [
+        403
+      ],
+      "message": "You cannot create a key with more rights than you have",
+      "what_to_do": "Create keys with at most your own rights."
+    },
+    {
+      "code": "billstrato.start_first",
+      "statuses": [
+        409
+      ],
+      "message": "Play \"Subscription starts\" for this user and product first",
+      "what_to_do": "Play 'Subscription starts' for this customer and product first."
+    },
+    {
+      "code": "billstrato.store_offer_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "store offer not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.sub_processor_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "sub processor not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.subscription_ended",
+      "statuses": [
+        409
+      ],
+      "message": "An ended subscription cannot be resumed; start a new one",
+      "what_to_do": "The subscription has ended and cannot be resumed. Start a new subscription with a checkout (or a new scenario in the sandbox)."
+    },
+    {
+      "code": "billstrato.subscription_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "subscription not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.too_many_domains",
+      "statuses": [
+        409
+      ],
+      "message": "A workspace verifies at most 20 domains",
+      "what_to_do": "Stay within the limit in the message: split the request or remove old entries."
+    },
+    {
+      "code": "billstrato.too_many_packages",
+      "statuses": [
+        400
+      ],
+      "message": "An offering has at most 30 packages",
+      "what_to_do": "Stay within the limit in the message: split the request or remove old entries."
+    },
+    {
+      "code": "billstrato.too_many_prices",
+      "statuses": [
+        400
+      ],
+      "message": "A product has at most 50 prices",
+      "what_to_do": "Stay within the limit in the message: split the request or remove old entries."
+    },
+    {
+      "code": "billstrato.too_many_rows",
+      "statuses": [
+        400
+      ],
+      "message": "The file is too long; split it",
+      "what_to_do": "Stay within the limit in the message: split the request or remove old entries."
+    },
+    {
+      "code": "billstrato.too_many_scim_tokens",
+      "statuses": [
+        409
+      ],
+      "message": "A workspace has at most 5 SCIM tokens. Rotate instead.",
+      "what_to_do": "Stay within the limit in the message: split the request or remove old entries."
+    },
+    {
+      "code": "billstrato.transaction_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "transaction not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.unknown_event_type",
+      "statuses": [
+        400
+      ],
+      "message": "… is not an event type",
+      "what_to_do": "Use an event type from the atlas."
+    },
+    {
+      "code": "billstrato.unsupported",
+      "statuses": [
+        422
+      ],
+      "message": "Mollie subscriptions support codes for the first payment only",
+      "what_to_do": "The provider does not support this; the message says what works instead."
+    },
+    {
+      "code": "billstrato.use_credits",
+      "statuses": [
+        400
+      ],
+      "message": "… is a credit balance. Use the credits endpoint.",
+      "what_to_do": "Book credits with POST /customers/credits, not with grants."
+    },
+    {
+      "code": "billstrato.vault_error",
+      "statuses": [
+        500
+      ],
+      "message": "The offer code cannot be opened",
+      "what_to_do": "An internal error; it is logged. Retry, and contact support if it stays."
+    },
+    {
+      "code": "billstrato.webhook_endpoint_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "webhook endpoint not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.workspace_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "workspace not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.wrong_environment",
+      "statuses": [
+        409
+      ],
+      "message": "The webhook belongs to the other environment",
+      "what_to_do": "The event belongs to the other environment; check webhook URLs per environment."
+    },
+    {
+      "code": "billstrato.wrong_password",
+      "statuses": [
+        401
+      ],
+      "message": "The password is not correct",
+      "what_to_do": "Enter the correct password."
+    },
+    {
+      "code": "invalid_request",
+      "statuses": [
+        400
+      ],
+      "message": "",
+      "what_to_do": "A field failed validation; field_errors names it."
+    },
+    {
+      "code": "unauthorized / invalid_authorization_header",
+      "statuses": [
+        401
+      ],
+      "message": "",
+      "what_to_do": "Send Authorization: Bearer <secret key>."
+    },
+    {
+      "code": "forbidden",
+      "statuses": [
+        403
+      ],
+      "message": "",
+      "what_to_do": "The key lacks the permission; use a key with a fitting preset."
+    },
+    {
+      "code": "rate_limited",
+      "statuses": [
+        429
+      ],
+      "message": "",
+      "what_to_do": "Wait Retry-After seconds."
+    },
+    {
+      "code": "internal_server_error",
+      "statuses": [
+        500
+      ],
+      "message": "",
+      "what_to_do": "Retry with the same Idempotency-Key; it is logged."
+    }
+  ],
+  "providers": [
+    {
+      "capabilities": {
+        "auto_webhook": false,
+        "cancel": false,
+        "catalog_import": true,
+        "catalog_sync": false,
+        "change_plan": false,
+        "checkout": false,
+        "discounts": false,
+        "extend": true,
+        "family_sharing": true,
+        "inline_prices": false,
+        "one_time": true,
+        "partial_refunds": false,
+        "pause": false,
+        "refunds": false,
+        "subscriptions": true
+      },
+      "category": "store",
+      "id": "app_store",
+      "methods": [
+        "in_app_purchase"
+      ],
+      "name": "Apple App Store",
+      "limits": [
+        "Products and prices are created in App Store Connect, then imported or mapped.",
+        "Only Apple and the customer can refund or cancel.",
+        "Price increases need the customer's consent in the App Store.",
+        "Promotion codes work as Apple offer codes or signed promotional offers only (App Review 3.1.1)."
+      ]
+    },
+    {
+      "capabilities": {
+        "auto_webhook": true,
+        "cancel": false,
+        "catalog_import": false,
+        "catalog_sync": false,
+        "change_plan": false,
+        "checkout": true,
+        "discounts": false,
+        "extend": false,
+        "family_sharing": false,
+        "inline_prices": true,
+        "one_time": true,
+        "partial_refunds": true,
+        "pause": false,
+        "refunds": true,
+        "subscriptions": false
+      },
+      "category": "web",
+      "id": "klarna",
+      "methods": [
+        "pay_later",
+        "pay_now",
+        "pay_over_time"
+      ],
+      "name": "Klarna",
+      "limits": [
+        "One-time payments only, no subscriptions.",
+        "No refund webhooks: refunds are found by the daily reconciliation."
+      ]
+    },
+    {
+      "capabilities": {
+        "auto_webhook": true,
+        "cancel": true,
+        "catalog_import": false,
+        "catalog_sync": false,
+        "change_plan": true,
+        "checkout": true,
+        "discounts": false,
+        "extend": true,
+        "family_sharing": false,
+        "inline_prices": true,
+        "one_time": true,
+        "partial_refunds": true,
+        "pause": false,
+        "refunds": true,
+        "subscriptions": true
+      },
+      "category": "web",
+      "id": "mollie",
+      "methods": [
+        "applepay",
+        "bancontact",
+        "banktransfer",
+        "creditcard",
+        "directdebit",
+        "eps",
+        "ideal",
+        "klarna",
+        "paypal",
+        "przelewy24",
+        "twint"
+      ],
+      "name": "Mollie",
+      "limits": [
+        "No customer portal: the manage link opens Billstrato's page, which can cancel; a new payment method needs a new checkout.",
+        "SEPA renewals take days: access is kept for 6 days after the period end before the renewal counts as missed.",
+        "Plan changes take effect at the next payment."
+      ]
+    },
+    {
+      "capabilities": {
+        "auto_webhook": true,
+        "cancel": true,
+        "catalog_import": false,
+        "catalog_sync": true,
+        "change_plan": true,
+        "checkout": true,
+        "discounts": false,
+        "extend": false,
+        "family_sharing": false,
+        "inline_prices": false,
+        "one_time": true,
+        "partial_refunds": true,
+        "pause": true,
+        "refunds": true,
+        "subscriptions": true
+      },
+      "category": "web",
+      "id": "paypal",
+      "methods": [
+        "card",
+        "paylater",
+        "paypal"
+      ],
+      "name": "PayPal",
+      "limits": [
+        "No promotion codes on subscriptions.",
+        "Whole amounts only in HUF, TWD and JPY."
+      ]
+    },
+    {
+      "capabilities": {
+        "auto_webhook": false,
+        "cancel": true,
+        "catalog_import": true,
+        "catalog_sync": true,
+        "change_plan": false,
+        "checkout": false,
+        "discounts": false,
+        "extend": true,
+        "family_sharing": false,
+        "inline_prices": false,
+        "one_time": true,
+        "partial_refunds": false,
+        "pause": false,
+        "refunds": true,
+        "subscriptions": true
+      },
+      "category": "store",
+      "id": "play_store",
+      "methods": [
+        "play_billing"
+      ],
+      "name": "Google Play",
+      "limits": [
+        "Refunds and cancellation work through the Google Play Developer API.",
+        "Price changes use Google's price migration, which informs users itself."
+      ]
+    },
+    {
+      "capabilities": {
+        "auto_webhook": true,
+        "cancel": true,
+        "catalog_import": true,
+        "catalog_sync": true,
+        "change_plan": true,
+        "checkout": true,
+        "discounts": true,
+        "extend": true,
+        "family_sharing": false,
+        "inline_prices": false,
+        "one_time": true,
+        "partial_refunds": true,
+        "pause": true,
+        "refunds": true,
+        "subscriptions": true
+      },
+      "category": "web",
+      "id": "stripe",
+      "methods": [
+        "apple_pay",
+        "bancontact",
+        "card",
+        "eps",
+        "google_pay",
+        "ideal",
+        "klarna",
+        "link",
+        "paypal",
+        "sepa_debit",
+        "twint"
+      ],
+      "name": "Stripe",
+      "limits": [
+        "Disputes on subscription charges are booked but do not end access by themselves.",
+        "Renewals that need 3-D Secure raise subscription.action_required."
+      ]
+    }
+  ],
+  "capabilities": {
+    "subscriptions": "Recurring subscriptions",
+    "one_time": "One-time purchases",
+    "checkout": "Hosted checkout link from Billstrato",
+    "catalog_sync": "Billstrato creates products and prices at the provider",
+    "catalog_import": "Import products from the provider",
+    "discounts": "Promotion codes synced to the provider",
+    "refunds": "Refunds from Billstrato",
+    "partial_refunds": "Partial refunds",
+    "cancel": "Cancel from Billstrato",
+    "pause": "Pause collection",
+    "extend": "Give free days",
+    "change_plan": "Change plan",
+    "family_sharing": "Family Sharing",
+    "auto_webhook": "Billstrato registers the provider webhook for you",
+    "inline_prices": "Amounts sent with each checkout (no catalog at the provider)"
+  },
+  "sandbox_scenarios": [
+    {
+      "description": "First payment succeeds, access is granted.",
+      "group": "subscription",
+      "id": "subscription_started",
+      "title": "Subscription starts"
+    },
+    {
+      "description": "14 free days, no charge.",
+      "group": "subscription",
+      "id": "trial_started",
+      "title": "Trial starts"
+    },
+    {
+      "description": "Trial converts or a new period is paid.",
+      "group": "subscription",
+      "id": "renewal",
+      "title": "Renewal"
+    },
+    {
+      "description": "Auto-renew turns off, access stays until the period ends.",
+      "group": "subscription",
+      "id": "cancel",
+      "title": "Customer cancels"
+    },
+    {
+      "description": "Auto-renew turns on again.",
+      "group": "subscription",
+      "id": "uncancel",
+      "title": "Customer changes their mind"
+    },
+    {
+      "description": "Grace period: access continues while the provider retries.",
+      "group": "subscription",
+      "id": "billing_issue",
+      "title": "Renewal fails"
+    },
+    {
+      "description": "Access ends, the provider keeps retrying.",
+      "group": "subscription",
+      "id": "billing_retry",
+      "title": "Grace period runs out"
+    },
+    {
+      "description": "The retry succeeded.",
+      "group": "subscription",
+      "id": "billing_recovered",
+      "title": "Payment recovered"
+    },
+    {
+      "description": "No access until it resumes.",
+      "group": "subscription",
+      "id": "pause",
+      "title": "Subscription paused"
+    },
+    {
+      "description": "Access is back.",
+      "group": "subscription",
+      "id": "resume",
+      "title": "Subscription resumes"
+    },
+    {
+      "description": "Access is gone.",
+      "group": "subscription",
+      "id": "expire",
+      "title": "Subscription ends"
+    },
+    {
+      "description": "The last payment is refunded and access revoked.",
+      "group": "subscription",
+      "id": "refund",
+      "title": "Refund"
+    },
+    {
+      "description": "The bank takes the money back, access ends.",
+      "group": "subscription",
+      "id": "chargeback",
+      "title": "SEPA chargeback"
+    },
+    {
+      "description": "A family member gets access without paying.",
+      "group": "store",
+      "id": "family_shared",
+      "title": "Family Sharing"
+    },
+    {
+      "description": "The organizer stops sharing.",
+      "group": "store",
+      "id": "family_revoked",
+      "title": "Family Sharing ends"
+    },
+    {
+      "description": "A product or credit pack is paid.",
+      "group": "order",
+      "id": "order_paid",
+      "title": "One-time purchase"
+    },
+    {
+      "description": "The order waits for the money.",
+      "group": "order",
+      "id": "order_pending",
+      "title": "Bank transfer pending"
+    },
+    {
+      "description": "A purchase and its full refund.",
+      "group": "order",
+      "id": "order_refunded",
+      "title": "One-time purchase refunded"
+    }
+  ],
+  "edge_cases": [
+    {
+      "title": "Free trial reuse",
+      "what": "One free trial per customer and access (same entitlements), across providers, ever. A second checkout gets no trial.",
+      "doc": "concepts"
+    },
+    {
+      "title": "Paying twice",
+      "what": "Billstrato's checkout refuses a second renewing subscription for access the customer already has (already_subscribed) and reuses an open identical checkout. Store purchases cannot be stopped and raise a duplicate event. Lifetime products cannot be bought twice (already_owned).",
+      "events": [
+        "subscription.duplicate",
+        "order.duplicate"
+      ]
+    },
+    {
+      "title": "Refunds",
+      "what": "Refunds end access for subscriptions when the merchant chooses revoke_access, always for refunded lifetime orders, and take back credits that were booked. Retrying a refund never refunds twice.",
+      "events": [
+        "refund.succeeded",
+        "subscription.revoked",
+        "order.refunded"
+      ]
+    },
+    {
+      "title": "Chargebacks",
+      "what": "A dispute pauses lifetime access; winning it restores access and credits. Stripe inquiries are not chargebacks.",
+      "events": [
+        "chargeback.succeeded",
+        "order.disputed",
+        "order.dispute_won",
+        "chargeback_reversal.succeeded"
+      ]
+    },
+    {
+      "title": "Apple refund of an old period",
+      "what": "Refunding a past month books the refund but keeps the current paid period.",
+      "events": [
+        "refund.succeeded"
+      ]
+    },
+    {
+      "title": "Failed renewals and grace",
+      "what": "Access stays during the provider's grace period, then the subscription becomes past_due. Late renewals are expected for 24 hours (6 days for Mollie SEPA) and checked with the provider before access ends.",
+      "events": [
+        "subscription.grace_period_entered",
+        "subscription.payment_failed",
+        "subscription.billing_recovered"
+      ]
+    },
+    {
+      "title": "3-D Secure on renewals (SCA)",
+      "what": "When the bank wants the customer to confirm a renewal, Billstrato tells you with a link to confirm.",
+      "events": [
+        "subscription.action_required"
+      ]
+    },
+    {
+      "title": "Missed webhooks",
+      "what": "A daily reconciliation per connection asks every provider what changed (Apple notification history, Google voided purchases, Klarna orders, Stripe/PayPal/Mollie events) and applies it once.",
+      "doc": "providers"
+    },
+    {
+      "title": "Out-of-order and duplicate webhooks",
+      "what": "Every provider change is applied under a per-customer lock with a stale-update guard; the same change applied twice does nothing.",
+      "doc": "webhooks"
+    },
+    {
+      "title": "Product changes",
+      "what": "When a product unlocks something else, the owner of the change decides: apply_now, at_renewal or keep. Lifetime buyers never lose access unless explicitly chosen.",
+      "events": [
+        "product.entitlements_changed",
+        "customer.product_changed"
+      ],
+      "doc": "concepts"
+    },
+    {
+      "title": "Price changes",
+      "what": "Running subscriptions keep their price. A migration moves them with at least 30 days notice; increases need the customer's consent, otherwise the subscription ends with its paid period.",
+      "events": [
+        "subscription.price_change_scheduled",
+        "subscription.price_change_accepted",
+        "subscription.price_change_declined",
+        "subscription.price_change_applied"
+      ]
+    },
+    {
+      "title": "Restores on another account",
+      "what": "The project's transfer policy decides: move the purchase, refuse with 409, or share it.",
+      "events": [
+        "customer.purchase_transferred",
+        "customer.purchase_shared"
+      ]
+    },
+    {
+      "title": "Family Sharing",
+      "what": "Family members get access with ownership family_shared and no revenue; access ends when sharing stops.",
+      "events": [
+        "subscription.revoked"
+      ]
+    },
+    {
+      "title": "Credits",
+      "what": "Every booking has a key and counts once. Consumption never goes below zero, also under parallel requests. Yearly plans can refill monthly.",
+      "events": [
+        "credits.granted",
+        "credits.consumed",
+        "credits.deducted"
+      ]
+    },
+    {
+      "title": "GDPR erasure",
+      "what": "Erase stops renewals at the provider first, then removes personal data; bookings stay without personal data.",
+      "events": [
+        "customer.erased"
+      ],
+      "doc": "compliance"
+    },
+    {
+      "title": "Cancellation and withdrawal buttons",
+      "what": "Hosted § 312k and § 356a BGB pages, anonymous or personal links; declarations reach you as events and in the console.",
+      "events": [
+        "legal.cancellation_received",
+        "legal.withdrawal_received"
+      ],
+      "doc": "compliance"
+    },
+    {
+      "title": "Expired checkouts paid later",
+      "what": "A late payment still completes the order and counts the discount code again.",
+      "events": [
+        "checkout.completed"
+      ]
+    },
+    {
+      "title": "Provider limits",
+      "what": "Every action a provider cannot do answers 409 provider_cannot with a sentence that says why, before anything is sent.",
+      "doc": "providers"
+    }
+  ],
+  "timing": {
+    "inbound_attempts": 8,
+    "catalog_sync_attempts": 6,
+    "inbound_payload_days": 30,
+    "renewal_leeway_hours": 6
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "name": "@billstrato/mcp",
+  "version": "0.1.0",
+  "description": "Billstrato MCP server: lets coding agents (Claude Code, Cursor, Codex, Windsurf) read the Billstrato docs and atlas, set up the catalog, look up customers and test billing in the sandbox.",
+  "license": "MIT",
+  "homepage": "https://billstrato.com/docs/agents",
+  "repository": { "type": "git", "url": "https://github.com/billstrato/billstrato-mcp.git" },
+  "bugs": { "url": "https://github.com/billstrato/billstrato-mcp/issues" },
+  "keywords": ["billstrato", "mcp", "model-context-protocol", "billing", "subscriptions", "entitlements", "claude", "cursor", "codex", "agents"],
+  "type": "module",
+  "engines": { "node": ">=18" },
+  "bin": { "billstrato-mcp": "dist/index.js" },
+  "main": "./dist/server.js",
+  "types": "./dist/server.d.ts",
+  "exports": {
+    ".": { "types": "./dist/server.d.ts", "import": "./dist/server.js" },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "data", "README.md", "CHANGELOG.md", "LICENSE"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "bundle-docs": "node scripts/bundle-docs.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run test/unit",
+    "test:integration": "vitest run test/integration",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "dependencies": {
+    "@billstrato/sdk": "^0.1.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  }
+}

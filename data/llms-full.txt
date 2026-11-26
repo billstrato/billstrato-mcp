@@ -1,0 +1,2335 @@
+# Billstrato
+
+> Billstrato unifies Stripe, PayPal, Mollie, Klarna, the App Store and Google Play behind one API and one signed webhook, and answers one question for every customer: what may they use right now. Hosted in Germany, GDPR first. Free sandbox, 1 % of tracked production revenue.
+
+Billstrato is not a payment service provider and never holds money: merchants connect their own provider accounts. It is not a merchant of record. Only Apple and the customer can refund or cancel App Store purchases.
+
+How to integrate (for agents): read https://billstrato.com/docs/agents.md first. It has the workflow, the MCP server (npx -y @billstrato/mcp) and the SDK per stack. The facts every integration must handle (events, states, error codes, provider limits) are in https://billstrato.com/atlas.json, and the API is in https://billstrato.com/openapi.json.
+
+
+---
+
+<!-- https://billstrato.com/docs/quickstart -->
+
+# Quickstart
+
+From nothing to a working paywall check in ten minutes. You do not need a payment provider for it.
+
+## 1. Create a project
+
+A project is one app or shop. It has a **sandbox** and a **production** side that never mix: customers, keys, providers and webhooks exist once per side.
+
+## 2. Describe what you sell
+
+In **Catalog**, add a product. Give it a price and say what it unlocks. What it unlocks is an *entitlement*, for example `pro`. Your code only ever asks for entitlements, so you can change prices and products without touching code.
+
+Prefer code? The same call from your server:
+
+```bash
+curl https://api.billstrato.com/api/v1/catalog/products/upsert \
+  -H "Authorization: Bearer sk_test_..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "identifier": "pro_monthly",
+    "name": "Pro",
+    "kind": "subscription",
+    "entitlements": [{ "identifier": "pro" }],
+    "prices": [{ "currency": "EUR", "amount_minor": 999, "interval": "month" }]
+  }'
+```
+
+The call is declarative. Send it on every deploy: unchanged prices keep their id, a changed amount becomes a new price and the old one is archived.
+
+## 3. Play a purchase
+
+Open the **Playground** and press *Subscription starts*. The customer `demo_user` now owns `pro`.
+
+## 4. Ask
+
+Create a secret key under **Keys** and ask:
+
+```bash
+curl -G https://api.billstrato.com/api/v1/customers/info \
+  -H "Authorization: Bearer sk_test_..." \
+  -d app_user_id=demo_user
+```
+
+```json
+{
+  "result": {
+    "customer": { "app_user_id": "demo_user" },
+    "entitlements": {
+      "pro": { "active": true, "source": "subscription", "will_renew": true, "expires_at": "2026-12-25T18:00:00Z" }
+    },
+    "credits": {},
+    "subscriptions": [{ "status": "active", "provider": "manual" }]
+  }
+}
+```
+
+## 5. Listen
+
+Add an endpoint under **Webhooks**. If you listen to one event only, take `customer.entitlements_changed`: it carries the complete list of what the customer owns now.
+
+## 6. Connect a provider
+
+Under **Providers**, paste a test key of Stripe or Mollie. Billstrato checks it, stores it encrypted, registers the webhook and mirrors your prices. From then on `POST /checkout/create` returns a payment page.
+
+When everything works, switch to **Production** and connect the live keys.
+
+## Doing it from your server
+
+The [SDKs](/docs/sdks) for Go, Python, TypeScript and Dart wrap all of this: `client.customers.info("user_42").has_entitlement("pro")`, safe retries, idempotency keys and webhook verification included.
+
+
+Everything the console does with a project, your server can do with a secret key: catalog, customers, grants, credits, checkouts, refunds, subscription changes, webhooks, GDPR export and erasure, referrals. The usual split:
+
+- **Secret key (`sk_`) on your server only.** Choose the smallest preset under **Keys**: *read only* for dashboards, *commerce* for a shop or app backend, *full* for deploy scripts that send the catalog.
+- **Publishable key (`pk_`) plus a customer token in browsers and apps.** Your server creates the token with `POST /customers/session`; the app then reads what the customer owns, starts checkouts and presents store receipts.
+- **Credits are booked by your server**, because only it knows what was used. Send every booking with its own `idempotency_key_body`, for example the id of the generated image. A retry with the same key counts once, and a balance never drops below zero:
+
+```bash
+curl https://api.billstrato.com/api/v1/customers/credits   -H "Authorization: Bearer sk_live_..." -H "Content-Type: application/json"   -d '{ "app_user_id": "user_42", "entitlement": "coins", "delta": -5, "idempotency_key_body": "render-8812", "note": "image render" }'
+```
+
+What a key cannot do on purpose: connect or disconnect providers (credentials belong in the console), create or revoke keys, manage the team, accept the data processing agreement.
+
+## Building with an AI assistant
+
+Give it the context first, then ask for the feature. This works in Cursor, Claude Code, Copilot and the like:
+
+```text
+We use Billstrato for payments. Read https://billstrato.com/llms.txt and https://billstrato.com/docs/api.
+Rules: the secret key (sk_) stays on the server, the browser only gets the publishable key (pk_)
+and a customer token from our server. Check access with GET /customers/info and the entitlement
+"pro", never with a product or price. Verify the Billstrato-Signature header on webhooks.
+Task: <what you want to build>
+```
+
+
+---
+
+<!-- https://billstrato.com/docs/agents -->
+
+# Build with AI agents
+
+Billstrato is built to be integrated by coding agents (Claude Code, Cursor, Codex, Windsurf, Copilot and others). Tell your agent "I want Billstrato" and give it the prompt below; it finds everything else on its own.
+
+## The prompt
+
+Paste this into your agent:
+
+> Integrate Billstrato (one billing layer for Stripe, PayPal, Mollie, Klarna, the App Store and Google Play) into this project. First read https://billstrato.com/llms.txt and https://billstrato.com/docs/agents.md and follow its workflow. Use the Billstrato MCP server if it is available (npx -y @billstrato/mcp), otherwise the official Billstrato SDK for this stack. Work in the sandbox only, with an sk_test_ key from the environment, never hard-coded: model the catalog as entitlements, products and one offering; gate features on entitlements, never on product ids; add the paywall and the checkout; verify webhook signatures and handle every event from https://billstrato.com/atlas.json that changes access; then test with sandbox scenarios. Ask me before you touch production keys, prices or real customers.
+
+## What agents read
+
+| File | What it is |
+|---|---|
+| [llms.txt](https://billstrato.com/llms.txt) | The map: what Billstrato is and does not do, and a link to every page as markdown. |
+| [llms-full.txt](https://billstrato.com/llms-full.txt) | All documentation in one file. |
+| `https://billstrato.com/docs/<page>.md` | Every docs page as plain markdown. |
+| [openapi.json](https://billstrato.com/openapi.json) | OpenAPI 3.1: every public route, its fields, auth and idempotency. |
+| [atlas.json](https://billstrato.com/atlas.json) | Everything that can happen: events and their payloads, subscription states and transitions, every error code with what to do, provider limits, retry rules, edge cases. Generated from the server code. |
+
+## The MCP server
+
+`@billstrato/mcp` gives an agent tools instead of guesswork: search the docs, read the atlas, create entitlements, products and offerings, look up customers, book sandbox credits, play sandbox scenarios, create checkout links, verify webhook signatures and draft an integration plan for a stack. It uses your sandbox secret key and refuses live keys unless you allow production explicitly, and every production write needs a `confirm` argument as well.
+
+Claude Code:
+
+```bash
+claude mcp add billstrato -e BILLSTRATO_SECRET_KEY=sk_test_… -- npx -y @billstrato/mcp
+```
+
+Cursor (`.cursor/mcp.json`), Windsurf (`~/.codeium/windsurf/mcp_config.json`) and other JSON-configured clients:
+
+```json
+{
+  "mcpServers": {
+    "billstrato": {
+      "command": "npx",
+      "args": ["-y", "@billstrato/mcp"],
+      "env": { "BILLSTRATO_SECRET_KEY": "sk_test_…" }
+    }
+  }
+}
+```
+
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.billstrato]
+command = "npx"
+args = ["-y", "@billstrato/mcp"]
+env = { BILLSTRATO_SECRET_KEY = "sk_test_…" }
+```
+
+Without a key the docs tools still work, so an agent can plan before you have an account.
+
+## The workflow agents follow
+
+1. **Read** llms.txt, this page and the atlas. Find the stack: web (Next.js, React), server (Go, Python, Node), app (Flutter, iOS, Android).
+2. **Model** what the product sells as entitlements (`pro`, `coins`), products with prices, and one default offering. Write it as a script or MCP calls that run on every deploy: catalog writes are declarative.
+3. **Identify** customers by the app's own user id (`app_user_id`). Before sign-up, use anonymous customers and merge them with `POST /customers/alias`.
+4. **Gate** features on entitlements, from `GET /customers/info` on the server or the client SDK in the app. Never on product ids or prices.
+5. **Sell**: web checkout with `POST /checkout/create` (or `/client/checkout`); in iOS and Android apps, StoreKit and Play Billing with the receipt sent to Billstrato. No web checkout inside iOS apps (App Review 3.1.1).
+6. **Listen**: one webhook endpoint, signature verified (`Billstrato-Signature`), event id stored to skip repeats. At least `customer.entitlements_changed`; see the atlas for the rest.
+7. **Let customers manage**: link to `POST /subscriptions/manage_link` for cancel, payment method and the § 312k BGB cancellation button.
+8. **Test** with sandbox scenarios (`POST /events/simulate`): renewal, billing issue, refund, chargeback, Family Sharing. The run-through in the console shows the same story.
+9. **Hand over**: list what the human must do (connect providers in the console, add live keys, accept the DPA, set the webhook URL for production).
+
+## Rules agents keep
+
+- Secret keys only on servers, from environment variables. Apps get publishable keys and customer tokens.
+- Sandbox first. Production keys, prices and real customers only with the human's explicit go.
+- Send an `Idempotency-Key` on writes and retry only 409 `request_in_progress`, 429 and 5xx with the same key.
+- Amounts are integers in minor units (`amount_minor`), currencies ISO 4217.
+- Ask `/atlas.json` before guessing what an error code or event means.
+
+## The agent kit
+
+The [agent kit](https://github.com/billstrato/billstrato-agent-kit) has the same knowledge in the formats agents load automatically:
+
+- `AGENTS.md` / `CLAUDE.md` snippet for your repository,
+- a Claude Code skill (`.claude/skills/billstrato/SKILL.md`),
+- Cursor rules (`.cursor/rules/billstrato.mdc`),
+- `PROMPT.md` with the prompt above.
+
+
+---
+
+<!-- https://billstrato.com/docs/concepts -->
+
+# Core concepts
+
+Nine ideas carry the whole API. This is the text version of the concepts page, for tools and agents.
+
+## The model
+
+Providers report purchases in their own words. Billstrato turns every purchase into the same three things: a **customer**, what they **bought** (subscription or order, with transactions), and what they **may use** (entitlements and credit balances). Whatever way someone paid, your app only ever asks one question: may this person use Pro right now? Ask `GET /customers/info` (server) or `GET /client/customer` (app), or keep a copy up to date from the `customer.entitlements_changed` webhook.
+
+## Keys
+
+Three credentials, because three places talk to Billstrato and deserve different trust:
+
+- **Publishable key** `pk_…`: in apps and browsers. Reads the catalog, creates anonymous customers, starts checkouts for catalog prices. Restricted to allowed web origins.
+- **Customer token** `cst_…`: one customer, minutes to a day. Created on your server with `POST /customers/session` (or `POST /client/anonymous`). The app sends it as `X-Billstrato-Customer`.
+- **Secret key** `sk_test_…` / `sk_live_…`: on your server only. Presets: `full`, `commerce`, `read_only`. Scoped to one project and environment.
+
+## Customers
+
+A customer is identified by your own user id (`app_user_id`). Anonymous customers (before sign-up) can be merged into an account with `POST /customers/alias`. Billstrato never needs a second account system.
+
+## Entitlements
+
+What a customer may use. Two kinds: **feature** (on or off, with an optional end) and **credits** (a balance that goes up and down; each booking has an idempotency key and counts once, never below zero). Check entitlements, not products: "may they use Pro?", not "did they buy the €9.99 monthly plan?". Then prices can change without changing code.
+
+## Products
+
+A product unlocks entitlements. Kinds: `subscription` (renews until canceled), `non_consumable` (bought once, owned forever), `consumable` (adds credits, can be bought again), `physical` (shipped, the checkout asks for an address). Prices belong to a product and never change in place: a new amount is a new price, so running subscriptions keep theirs. An **offering** is the set of prices a paywall shows; change it any day without an app release.
+
+When a product unlocks something else later, `existing_owners` decides: `apply_now`, `at_renewal` or `keep`. Lifetime buyers never lose access unless you explicitly choose so. Moving subscribers to a new price is a price migration with at least 30 days notice; increases need consent.
+
+## Subscription states
+
+Eight states, the same for every provider: `pending` (no access), `trialing` (access), `active` (access), `grace_period` (access while the provider retries), `past_due` (no access), `paused` (no access), `expired` (no access), `revoked` (no access, refunded or Family Sharing ended). Billstrato keeps access open while a card is being retried and closes it when the money is really gone. Every state change sends events; see the atlas for the full transition table.
+
+## Events and webhooks
+
+Every change is sent to your endpoint as a signed event with a stable id. Deliveries are at least once and not ordered: store the id, skip repeats, verify the `Billstrato-Signature` header. If you listen to one event only, take `customer.entitlements_changed`. Writes accept an `Idempotency-Key`, so pressing "pay" twice still charges once.
+
+## Sandbox and production
+
+A wall, not a flag. Customers, keys, providers and webhooks exist once per side. Sandbox: test keys, simulated purchases (`POST /events/simulate`), provider test modes; nothing is real. Production: live keys, real money, simulations refused. A live key is refused in the sandbox and a test key in production; Apple sandbox receipts or Google license testers never unlock anything in production.
+
+## Special cases
+
+Family Sharing, restores on another account, subscribing twice, one free trial per access, paying twice, erasing a paying customer, late SEPA payments, refunds of old periods, won chargebacks, credits: all are handled by Billstrato. The atlas (`/docs/atlas`, `/atlas.json`) lists every one with the events it sends.
+
+
+---
+
+<!-- https://billstrato.com/docs/atlas -->
+
+# Everything that can happen
+
+Everything that can happen in Billstrato: events, states, transitions, error codes, provider limits and delivery rules. Facts are generated from the server code; explanations are kept beside them and tested for completeness.
+
+API version 2026-11-01. Machine-readable: https://billstrato.com/atlas.json.
+
+## Webhook delivery
+
+Envelope fields: `api_version`, `created_at`, `data`, `environment`, `id`, `project_id`, `type`.
+
+Signature: `Billstrato-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>"> (one v1 per valid secret while a rotated secret is still valid)`
+
+Retries after: 10 s, 1 min, 10 min, 1 h, 6 h, 24 h.
+
+- Every event has a stable id; deliveries are at least once. Store the id and skip repeats.
+- Events are not ordered and endpoints receive in parallel; use the state inside the event (or fetch /customers/info) instead of counting on order.
+- Answer 2xx quickly (a delivery times out after 15 seconds) and do slow work afterwards; anything else is retried on the schedule below. After the last attempt the delivery is dead and can be replayed from the console or the API.
+- Verify the Billstrato-Signature header before trusting a body (the SDKs have verifyWebhook / VerifySignature).
+- After a secret rotation the old secret keeps signing for 24 hours, so both v1 values appear.
+
+## Events
+
+| Type | When | data | Note |
+|---|---|---|---|
+| `catalog.sync_failed` | A price could not be mirrored to a provider | price_id, provider, error, action? | A price could not be created or deactivated at a provider after all retries. Fix the cause, then retry sync in the console. |
+| `chargeback.succeeded` | Money was charged back | customer, transaction (kind chargeback) |  |
+| `chargeback_reversal.succeeded` | A chargeback was reversed | customer, transaction (kind chargeback_reversal) |  |
+| `checkout.completed` | A hosted checkout finished | customer, checkout {id, provider, status, total_minor, currency, metadata} |  |
+| `checkout.expired` | The checkout was abandoned | customer, checkout {id, provider, status, total_minor, currency, metadata} |  |
+| `checkout.failed` | The checkout failed | customer, checkout {id, provider, status, total_minor, currency, metadata} |  |
+| `checkout.processing` | Paid with a delayed method | customer, checkout {id, provider, status, total_minor, currency, metadata} |  |
+| `credits.consumed` | Credits were spent | customer, entitlement, delta, balance, reason |  |
+| `credits.deducted` | Credits were taken back | customer, entitlement, delta, balance, reason |  |
+| `credits.granted` | Credits were added | customer, entitlement, delta, balance, reason |  |
+| `customer.entitlements_changed` | What the customer may use changed. Listen to this if you listen to only one event. | customer, active[], granted[], revoked[] | The one event to listen to: the full list of what the customer may use now. |
+| `customer.erased` | Personal data was erased | customer {id} | Delete your own copy of the person's data too. |
+| `customer.merged` | An anonymous customer was merged | from (anonymous customer), customer (the account it was merged into) |  |
+| `customer.product_changed` | This customer's access changes because a product changed (when you asked to tell them) | customer, product, policy (apply_now, at_renewal, keep), granted[], revoked[] |  |
+| `customer.purchase_shared` | A purchase is now shared with another customer | from, to |  |
+| `customer.purchase_transferred` | A purchase moved to another customer | from, to, source (subscription or order), source_id |  |
+| `discount.redeemed` | A store reported a purchase that used one of your promotion code offers | customer, discount {code, store, offer}, subscription |  |
+| `legal.cancellation_received` | Cancellation button used | legal_request {id, reference, kind, received_at, matched_subscription, order} | § 312k / § 356a BGB declarations. Confirm and execute them in the console or with POST /legal/resolve. |
+| `legal.withdrawal_received` | Withdrawal button used | legal_request {id, reference, kind, received_at, matched_subscription, order} | § 312k / § 356a BGB declarations. Confirm and execute them in the console or with POST /legal/resolve. |
+| `order.canceled` | The order was canceled | customer, order {id, provider, status, total_minor, currency, items[], paid_at, …} |  |
+| `order.dispute_won` | The dispute was won | customer, order {id, provider, status, total_minor, currency, items[], paid_at, …} |  |
+| `order.disputed` | The order is disputed | customer, order {id, provider, status, total_minor, currency, items[], paid_at, …} |  |
+| `order.duplicate` | A second paid order for a lifetime product the customer already owns. Refund one if it was a mistake | customer, order, product, hint | A lifetime product was bought twice. Nothing is refunded automatically. |
+| `order.failed` | The payment failed | customer, order {id, provider, status, total_minor, currency, items[], paid_at, …} |  |
+| `order.paid` | One-time purchase paid | customer, order {id, provider, status, total_minor, currency, items[], paid_at, …} |  |
+| `order.partially_refunded` | Part of the order was refunded | customer, order {id, provider, status, total_minor, currency, items[], paid_at, …} |  |
+| `order.pending` | One-time purchase waiting for payment | customer, order {id, provider, status, total_minor, currency, items[], paid_at, …} |  |
+| `order.refunded` | The order was refunded | customer, order {id, provider, status, total_minor, currency, items[], paid_at, …} |  |
+| `payment.failed` | The payment failed | customer, transaction {id, kind, status, amount_minor, currency, tax_minor, provider, receipt_url?, invoice_url?, occurred_at} |  |
+| `payment.pending` | Money is on the way | customer, transaction {id, kind, status, amount_minor, currency, tax_minor, provider, receipt_url?, invoice_url?, occurred_at} |  |
+| `payment.succeeded` | Money arrived | customer, transaction {id, kind, status, amount_minor, currency, tax_minor, provider, receipt_url?, invoice_url?, occurred_at} |  |
+| `product.entitlements_changed` | A product unlocks something else now; says what happens to existing owners | product, entitlements_before[], entitlements_after[], policy, owners {subscribers, buyers} |  |
+| `referral.attributed` | A customer came through a referral | referrer, referee |  |
+| `referral.rewarded` | Referral rewards were booked | referral {id, referrer_id, referee_id, entitlement} |  |
+| `refund.failed` | A refund failed | customer, transaction (kind refund) |  |
+| `refund.pending` | A refund is on the way | customer, transaction (kind refund) |  |
+| `refund.requested` | A customer asked Apple for a refund; Apple asked how much was used. answered says whether Billstrato replied | customer, transaction, request {provider, reason} | Apple asks how much of a consumable was used before it decides a refund. Billstrato answers when the project allows it. |
+| `refund.succeeded` | A refund was paid | customer, transaction (kind refund) |  |
+| `subscription.action_required` | A renewal waits for the customer to confirm the payment (3-D Secure). Send them to hosted_invoice_url | customer, subscription, hosted_invoice_url | The bank asks the customer to confirm a renewal (3-D Secure). Send them to hosted_invoice_url, or access ends after the grace period. |
+| `subscription.activated` | The first paid period began | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
+| `subscription.billing_recovered` | The payment problem is solved | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
+| `subscription.canceled` | Auto-renew is off, access continues until the period ends | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
+| `subscription.duplicate` | A second renewing subscription for the same access, usually from another store. Refund or cancel one | customer, subscription (the new one), existing (the one already renewing), hint | A store accepted a second paid subscription for the same access. Billstrato cannot stop store purchases; refund or cancel one. |
+| `subscription.expired` | Ended | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
+| `subscription.extended` | The period was extended for free | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
+| `subscription.grace_period_entered` | A renewal failed, access continues while the provider retries | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
+| `subscription.paused` | Paused, no access | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
+| `subscription.payment_failed` | A renewal failed and access ended | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
+| `subscription.pending` | Waiting for the first payment, for example SEPA or 3-D Secure | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
+| `subscription.price_change_accepted` | The customer agreed to the new price | customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases) |  |
+| `subscription.price_change_applied` | The subscription renews at the new price from now on | customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases) |  |
+| `subscription.price_change_declined` | The customer did not agree; the subscription ends with the paid period | customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases) |  |
+| `subscription.price_change_pending` | The store asked the customer to agree to a new price | customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases) |  |
+| `subscription.price_change_scheduled` | A price migration was planned for this subscription; tell the customer (consent_url for increases) | customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases) |  |
+| `subscription.product_changed` | Upgraded, downgraded or crossgraded | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
+| `subscription.reactivated` | Bought again after it ended | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
+| `subscription.renewed` | A new period was paid | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
+| `subscription.replaced` | Replaced by a newer purchase | customer, subscription (the old one), replaced_by (id of the new one) |  |
+| `subscription.resumed` | Active again after a pause | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
+| `subscription.revoked` | Taken back after a refund or family sharing change | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
+| `subscription.trial_converted` | A trial became a paid subscription | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
+| `subscription.trial_ending` | The free trial ends in about three days | customer, subscription, trial_end | Stripe sends it three days before a trial ends. |
+| `subscription.trial_started` | A free trial began | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
+| `subscription.uncanceled` | Auto-renew is on again | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
+
+## Subscription states
+
+| State | Access | Meaning | What the app does |
+|---|---|---|---|
+| `pending` | no | Created, the first payment is not confirmed yet (SEPA, 3-D Secure, bank transfer). | Show 'payment in progress'. No access yet. |
+| `trialing` | yes | In a free trial. | Unlock. Remind before trial_end if you like. |
+| `active` | yes | Paid for the current period. | Unlock. |
+| `grace_period` | yes | A renewal failed; the provider retries and access continues until grace ends. | Unlock, and ask the customer to update the payment method (manage link). |
+| `past_due` | no | Retries failed or grace ended; the provider may still collect. | Lock. Offer the manage link to fix payment. |
+| `paused` | no | Collection paused by the customer or merchant. | Lock until resumed. |
+| `expired` | no | Ended: canceled and the period ran out, or never paid. | Lock. Offer to subscribe again. |
+| `revoked` | no | Taken back: refund, chargeback, Family Sharing ended, or Apple revoked it. | Lock immediately. |
+
+## Transitions
+
+Which events a change of state sends. `renew` is auto-renew before → after.
+
+| From | To | renew | Events |
+|---|---|---|---|
+| new | pending | on | `subscription.pending` |
+| new | pending | off | `subscription.pending` |
+| new | trialing | on | `subscription.trial_started` |
+| new | trialing | off | `subscription.trial_started`, `subscription.canceled` |
+| new | active | on | `subscription.activated` |
+| new | active | off | `subscription.activated`, `subscription.canceled` |
+| new | grace_period | on | `subscription.activated`, `subscription.grace_period_entered` |
+| new | grace_period | off | `subscription.activated`, `subscription.grace_period_entered`, `subscription.canceled` |
+| new | past_due | on | `subscription.payment_failed` |
+| new | past_due | off | `subscription.payment_failed`, `subscription.canceled` |
+| new | paused | on | `subscription.paused` |
+| new | paused | off | `subscription.paused`, `subscription.canceled` |
+| new | expired | on | `subscription.expired` |
+| new | expired | off | `subscription.expired` |
+| new | revoked | on | `subscription.revoked` |
+| new | revoked | off | `subscription.revoked` |
+| pending | trialing | on → on | `subscription.trial_started` |
+| pending | trialing | on → off | `subscription.trial_started` |
+| pending | trialing | off → on | `subscription.trial_started` |
+| pending | trialing | off → off | `subscription.trial_started` |
+| pending | active | on → on | `subscription.activated` |
+| pending | active | on → off | `subscription.activated` |
+| pending | active | off → on | `subscription.activated` |
+| pending | active | off → off | `subscription.activated` |
+| pending | grace_period | on → on | `subscription.grace_period_entered` |
+| pending | grace_period | on → off | `subscription.grace_period_entered` |
+| pending | grace_period | off → on | `subscription.grace_period_entered` |
+| pending | grace_period | off → off | `subscription.grace_period_entered` |
+| pending | past_due | on → on | `subscription.payment_failed` |
+| pending | past_due | on → off | `subscription.payment_failed` |
+| pending | past_due | off → on | `subscription.payment_failed` |
+| pending | past_due | off → off | `subscription.payment_failed` |
+| pending | paused | on → on | `subscription.paused` |
+| pending | paused | on → off | `subscription.paused` |
+| pending | paused | off → on | `subscription.paused` |
+| pending | paused | off → off | `subscription.paused` |
+| pending | expired | on → on | `subscription.expired` |
+| pending | expired | on → off | `subscription.expired` |
+| pending | expired | off → on | `subscription.expired` |
+| pending | expired | off → off | `subscription.expired` |
+| pending | revoked | on → on | `subscription.revoked` |
+| pending | revoked | on → off | `subscription.revoked` |
+| pending | revoked | off → on | `subscription.revoked` |
+| pending | revoked | off → off | `subscription.revoked` |
+| trialing | trialing | on → off | `subscription.canceled` |
+| trialing | trialing | off → on | `subscription.uncanceled` |
+| trialing | active | on → on | `subscription.trial_converted` |
+| trialing | active | on → off | `subscription.trial_converted`, `subscription.canceled` |
+| trialing | active | off → on | `subscription.trial_converted`, `subscription.uncanceled` |
+| trialing | active | off → off | `subscription.trial_converted` |
+| trialing | grace_period | on → on | `subscription.grace_period_entered` |
+| trialing | grace_period | on → off | `subscription.grace_period_entered`, `subscription.canceled` |
+| trialing | grace_period | off → on | `subscription.grace_period_entered`, `subscription.uncanceled` |
+| trialing | grace_period | off → off | `subscription.grace_period_entered` |
+| trialing | past_due | on → on | `subscription.payment_failed` |
+| trialing | past_due | on → off | `subscription.payment_failed`, `subscription.canceled` |
+| trialing | past_due | off → on | `subscription.payment_failed`, `subscription.uncanceled` |
+| trialing | past_due | off → off | `subscription.payment_failed` |
+| trialing | paused | on → on | `subscription.paused` |
+| trialing | paused | on → off | `subscription.paused`, `subscription.canceled` |
+| trialing | paused | off → on | `subscription.paused`, `subscription.uncanceled` |
+| trialing | paused | off → off | `subscription.paused` |
+| trialing | expired | on → on | `subscription.expired` |
+| trialing | expired | on → off | `subscription.expired` |
+| trialing | expired | off → on | `subscription.expired` |
+| trialing | expired | off → off | `subscription.expired` |
+| trialing | revoked | on → on | `subscription.revoked` |
+| trialing | revoked | on → off | `subscription.revoked` |
+| trialing | revoked | off → on | `subscription.revoked` |
+| trialing | revoked | off → off | `subscription.revoked` |
+| active | trialing | on → on | `subscription.trial_started` |
+| active | trialing | on → off | `subscription.trial_started`, `subscription.canceled` |
+| active | trialing | off → on | `subscription.trial_started`, `subscription.uncanceled` |
+| active | trialing | off → off | `subscription.trial_started` |
+| active | active | on → off | `subscription.canceled` |
+| active | active | off → on | `subscription.uncanceled` |
+| active | grace_period | on → on | `subscription.grace_period_entered` |
+| active | grace_period | on → off | `subscription.grace_period_entered`, `subscription.canceled` |
+| active | grace_period | off → on | `subscription.grace_period_entered`, `subscription.uncanceled` |
+| active | grace_period | off → off | `subscription.grace_period_entered` |
+| active | past_due | on → on | `subscription.payment_failed` |
+| active | past_due | on → off | `subscription.payment_failed`, `subscription.canceled` |
+| active | past_due | off → on | `subscription.payment_failed`, `subscription.uncanceled` |
+| active | past_due | off → off | `subscription.payment_failed` |
+| active | paused | on → on | `subscription.paused` |
+| active | paused | on → off | `subscription.paused`, `subscription.canceled` |
+| active | paused | off → on | `subscription.paused`, `subscription.uncanceled` |
+| active | paused | off → off | `subscription.paused` |
+| active | expired | on → on | `subscription.expired` |
+| active | expired | on → off | `subscription.expired` |
+| active | expired | off → on | `subscription.expired` |
+| active | expired | off → off | `subscription.expired` |
+| active | revoked | on → on | `subscription.revoked` |
+| active | revoked | on → off | `subscription.revoked` |
+| active | revoked | off → on | `subscription.revoked` |
+| active | revoked | off → off | `subscription.revoked` |
+| grace_period | trialing | on → on | `subscription.trial_started` |
+| grace_period | trialing | on → off | `subscription.trial_started`, `subscription.canceled` |
+| grace_period | trialing | off → on | `subscription.trial_started`, `subscription.uncanceled` |
+| grace_period | trialing | off → off | `subscription.trial_started` |
+| grace_period | active | on → on | `subscription.billing_recovered` |
+| grace_period | active | on → off | `subscription.billing_recovered`, `subscription.canceled` |
+| grace_period | active | off → on | `subscription.billing_recovered`, `subscription.uncanceled` |
+| grace_period | active | off → off | `subscription.billing_recovered` |
+| grace_period | grace_period | on → off | `subscription.canceled` |
+| grace_period | grace_period | off → on | `subscription.uncanceled` |
+| grace_period | past_due | on → on | `subscription.payment_failed` |
+| grace_period | past_due | on → off | `subscription.payment_failed`, `subscription.canceled` |
+| grace_period | past_due | off → on | `subscription.payment_failed`, `subscription.uncanceled` |
+| grace_period | past_due | off → off | `subscription.payment_failed` |
+| grace_period | paused | on → on | `subscription.paused` |
+| grace_period | paused | on → off | `subscription.paused`, `subscription.canceled` |
+| grace_period | paused | off → on | `subscription.paused`, `subscription.uncanceled` |
+| grace_period | paused | off → off | `subscription.paused` |
+| grace_period | expired | on → on | `subscription.expired` |
+| grace_period | expired | on → off | `subscription.expired` |
+| grace_period | expired | off → on | `subscription.expired` |
+| grace_period | expired | off → off | `subscription.expired` |
+| grace_period | revoked | on → on | `subscription.revoked` |
+| grace_period | revoked | on → off | `subscription.revoked` |
+| grace_period | revoked | off → on | `subscription.revoked` |
+| grace_period | revoked | off → off | `subscription.revoked` |
+| past_due | trialing | on → on | `subscription.trial_started` |
+| past_due | trialing | on → off | `subscription.trial_started`, `subscription.canceled` |
+| past_due | trialing | off → on | `subscription.trial_started`, `subscription.uncanceled` |
+| past_due | trialing | off → off | `subscription.trial_started` |
+| past_due | active | on → on | `subscription.billing_recovered` |
+| past_due | active | on → off | `subscription.billing_recovered`, `subscription.canceled` |
+| past_due | active | off → on | `subscription.billing_recovered`, `subscription.uncanceled` |
+| past_due | active | off → off | `subscription.billing_recovered` |
+| past_due | grace_period | on → on | `subscription.grace_period_entered` |
+| past_due | grace_period | on → off | `subscription.grace_period_entered`, `subscription.canceled` |
+| past_due | grace_period | off → on | `subscription.grace_period_entered`, `subscription.uncanceled` |
+| past_due | grace_period | off → off | `subscription.grace_period_entered` |
+| past_due | past_due | on → off | `subscription.canceled` |
+| past_due | past_due | off → on | `subscription.uncanceled` |
+| past_due | paused | on → on | `subscription.paused` |
+| past_due | paused | on → off | `subscription.paused`, `subscription.canceled` |
+| past_due | paused | off → on | `subscription.paused`, `subscription.uncanceled` |
+| past_due | paused | off → off | `subscription.paused` |
+| past_due | expired | on → on | `subscription.expired` |
+| past_due | expired | on → off | `subscription.expired` |
+| past_due | expired | off → on | `subscription.expired` |
+| past_due | expired | off → off | `subscription.expired` |
+| past_due | revoked | on → on | `subscription.revoked` |
+| past_due | revoked | on → off | `subscription.revoked` |
+| past_due | revoked | off → on | `subscription.revoked` |
+| past_due | revoked | off → off | `subscription.revoked` |
+| paused | trialing | on → on | `subscription.resumed` |
+| paused | trialing | on → off | `subscription.resumed`, `subscription.canceled` |
+| paused | trialing | off → on | `subscription.resumed`, `subscription.uncanceled` |
+| paused | trialing | off → off | `subscription.resumed` |
+| paused | active | on → on | `subscription.resumed` |
+| paused | active | on → off | `subscription.resumed`, `subscription.canceled` |
+| paused | active | off → on | `subscription.resumed`, `subscription.uncanceled` |
+| paused | active | off → off | `subscription.resumed` |
+| paused | grace_period | on → on | `subscription.grace_period_entered` |
+| paused | grace_period | on → off | `subscription.grace_period_entered`, `subscription.canceled` |
+| paused | grace_period | off → on | `subscription.grace_period_entered`, `subscription.uncanceled` |
+| paused | grace_period | off → off | `subscription.grace_period_entered` |
+| paused | past_due | on → on | `subscription.payment_failed` |
+| paused | past_due | on → off | `subscription.payment_failed`, `subscription.canceled` |
+| paused | past_due | off → on | `subscription.payment_failed`, `subscription.uncanceled` |
+| paused | past_due | off → off | `subscription.payment_failed` |
+| paused | paused | on → off | `subscription.canceled` |
+| paused | paused | off → on | `subscription.uncanceled` |
+| paused | expired | on → on | `subscription.expired` |
+| paused | expired | on → off | `subscription.expired` |
+| paused | expired | off → on | `subscription.expired` |
+| paused | expired | off → off | `subscription.expired` |
+| paused | revoked | on → on | `subscription.revoked` |
+| paused | revoked | on → off | `subscription.revoked` |
+| paused | revoked | off → on | `subscription.revoked` |
+| paused | revoked | off → off | `subscription.revoked` |
+| expired | trialing | on → on | `subscription.trial_started` |
+| expired | trialing | on → off | `subscription.trial_started` |
+| expired | trialing | off → on | `subscription.trial_started` |
+| expired | trialing | off → off | `subscription.trial_started` |
+| expired | active | on → on | `subscription.reactivated` |
+| expired | active | on → off | `subscription.reactivated` |
+| expired | active | off → on | `subscription.reactivated` |
+| expired | active | off → off | `subscription.reactivated` |
+| expired | grace_period | on → on | `subscription.grace_period_entered` |
+| expired | grace_period | on → off | `subscription.grace_period_entered` |
+| expired | grace_period | off → on | `subscription.grace_period_entered` |
+| expired | grace_period | off → off | `subscription.grace_period_entered` |
+| expired | past_due | on → on | `subscription.payment_failed` |
+| expired | past_due | on → off | `subscription.payment_failed` |
+| expired | past_due | off → on | `subscription.payment_failed` |
+| expired | past_due | off → off | `subscription.payment_failed` |
+| expired | paused | on → on | `subscription.paused` |
+| expired | paused | on → off | `subscription.paused` |
+| expired | paused | off → on | `subscription.paused` |
+| expired | paused | off → off | `subscription.paused` |
+| expired | revoked | on → on | `subscription.revoked` |
+| expired | revoked | on → off | `subscription.revoked` |
+| expired | revoked | off → on | `subscription.revoked` |
+| expired | revoked | off → off | `subscription.revoked` |
+| revoked | trialing | on → on | `subscription.trial_started` |
+| revoked | trialing | on → off | `subscription.trial_started` |
+| revoked | trialing | off → on | `subscription.trial_started` |
+| revoked | trialing | off → off | `subscription.trial_started` |
+| revoked | active | on → on | `subscription.reactivated` |
+| revoked | active | on → off | `subscription.reactivated` |
+| revoked | active | off → on | `subscription.reactivated` |
+| revoked | active | off → off | `subscription.reactivated` |
+| revoked | grace_period | on → on | `subscription.grace_period_entered` |
+| revoked | grace_period | on → off | `subscription.grace_period_entered` |
+| revoked | grace_period | off → on | `subscription.grace_period_entered` |
+| revoked | grace_period | off → off | `subscription.grace_period_entered` |
+| revoked | past_due | on → on | `subscription.payment_failed` |
+| revoked | past_due | on → off | `subscription.payment_failed` |
+| revoked | past_due | off → on | `subscription.payment_failed` |
+| revoked | past_due | off → off | `subscription.payment_failed` |
+| revoked | paused | on → on | `subscription.paused` |
+| revoked | paused | on → off | `subscription.paused` |
+| revoked | paused | off → on | `subscription.paused` |
+| revoked | paused | off → off | `subscription.paused` |
+| revoked | expired | on → on | `subscription.expired` |
+| revoked | expired | on → off | `subscription.expired` |
+| revoked | expired | off → on | `subscription.expired` |
+| revoked | expired | off → off | `subscription.expired` |
+
+## Orders and money
+
+| Order state | Meaning |
+|---|---|
+| `pending` | Waiting for payment (bank transfer, Klarna, SEPA). |
+| `paid` | Paid; the product's entitlements are granted (lifetime) or credits booked. |
+| `partially_refunded` | Part was refunded; access stays. |
+| `refunded` | Fully refunded; lifetime access and credits are taken back (credits never below what was spent: the balance can go negative). |
+| `disputed` | A chargeback is open; access is paused. |
+| `failed` | The payment failed. |
+| `canceled` | Canceled before payment. |
+
+| Transaction kind | Meaning |
+|---|---|
+| `charge` | Money from the customer. |
+| `refund` | Money back to the customer (negative amount, lowers the fee). |
+| `chargeback` | Money taken back by the bank. |
+| `chargeback_reversal` | A chargeback was won; the money is back. |
+
+## Error codes
+
+Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request_in_progress, 429 and 5xx, with the same Idempotency-Key.
+
+| Code | HTTP | Message | What to do |
+|---|---|---|---|
+| `billstrato.active_store_subscription` | 409 | This customer still has an App Store subscription that renews. Only they can cancel it, in their Apple account (Settings > Apple ID > Subscriptions). Erase again afterwards, or force it from the console. | The customer still renews in the App Store; only they can cancel there. Ask them to, or erase with force=true from the console. |
+| `billstrato.active_subscription` | 409 | The renewal at … could not be stopped (…). Cancel it there, or force the erasure from the console. | A renewal could not be stopped at the provider. Cancel it there, or force the erasure. |
+| `billstrato.already_customer` | 409 | The customer already paid before | The referral reward only applies to new customers. |
+| `billstrato.already_owned` | 409 | This customer already owns this product. Restore the purchase instead of buying it again. | Restore the purchase instead of selling it again. |
+| `billstrato.already_resolved` | 409 | This request was already resolved | Nothing to do: the declaration was handled before. |
+| `billstrato.already_subscribed` | 409 | This customer already has a renewing subscription for this access through …. Change the plan there, or cancel it first and subscribe here when it stops renewing. | The customer pays for this access elsewhere. Offer a plan change there, or wait until it stops renewing. |
+| `billstrato.archived_invoice_not_found` | 404 | archived invoice not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.attributes_too_large` | 400 | attributes are limited to 16 KB | Keep customer attributes under 16 KB. |
+| `billstrato.billing_details_required` | 409 | Enter the billing address first. It goes on every invoice. | Enter the billing address on the Billing page first. |
+| `billstrato.billing_not_configured` | 404, 409 | Billing is not set up on this server | This server has no Billstrato billing keys; nothing to do in the sandbox. |
+| `billstrato.billing_past_due` | 402 | The last Billstrato invoice could not be charged. Update the payment method on the Billing page to change production. Your customers are not affected. | Update the payment method on the Billing page; production changes are blocked until the invoice is paid. |
+| `billstrato.billing_provider_error` | 502 | Saved, but Stripe did not take the change: … | Stripe refused the change; read the message and try again. |
+| `billstrato.billing_required` | 402 | Add a payment method for the Billstrato fee on the Billing page before you go live. The sandbox stays free. | Add a payment method on the Billing page before going live. The sandbox stays free. |
+| `billstrato.brand_asset_not_found` | 404 | brand asset not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.cancel_at_provider` | 409 | Cancel this subscription at … | This subscription can only be canceled at the provider named in the message (App Store, Google Play). Send the customer there with the manage link. |
+| `billstrato.closure_pending` | 409 | A closure is already scheduled. Cancel it first to start again | Cancel the scheduled workspace closure before requesting a new one. |
+| `billstrato.confirm_mismatch` | 409 | Type the project's slug … to reset its sandbox | Type the exact slug the message shows. |
+| `billstrato.connection_not_found` | 404 | connection not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.consent_required` | 409 | A higher price needs the customer's consent: use mode opt_in | Price increases need mode opt_in. |
+| `billstrato.credential_missing` | 400 | … is required | Add the provider credential the message names. |
+| `billstrato.credentials_rejected` | 422 |  | The provider refused the credentials: check key, mode (test or live) and permissions. |
+| `billstrato.csv_required` | 400 | Paste or upload the CSV file | Send the CSV content. |
+| `billstrato.customer_not_found` | 404 | customer not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.discount_already_used` | 409 | This customer already redeemed this offer | Each customer redeems an offer once. |
+| `billstrato.discount_currency` | 409 | This code is for … | Use the code with the currency it was made for. |
+| `billstrato.discount_not_applicable` | 409 | This code does not apply to these items | The code is limited to other products. |
+| `billstrato.discount_not_available_on_platform` | 409 | This code has no App Store offer. Apple only accepts its own offer codes in apps, so the merchant has to set one up. | Set the code up as an App Store or Google Play offer before using it in the app. |
+| `billstrato.discount_not_found` | 404 | discount not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.discount_not_synced` | 409 | The code is still being created at Stripe. Try again in a moment. | Retry in a few seconds: Stripe is still creating the coupon. |
+| `billstrato.discount_not_valid` | 409 | This code is no longer valid | The code expired, was archived or reached its limit. |
+| `billstrato.domain_not_found` | 404 | domain not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.domain_not_verified` | 409 | The TXT record was not found yet. DNS changes can take a few minutes. | Publish the TXT record shown in the console and verify again after a few minutes. |
+| `billstrato.dpa_required` | 403 | Accept the data processing agreement of your workspace first | A workspace admin accepts the data processing agreement in the console first. |
+| `billstrato.duplicate_package` | 409 | Package identifiers must be unique in an offering | Give every package in an offering its own identifier. |
+| `billstrato.einvoice_not_found` | 404 | einvoice not found | This fee invoice has no e-invoice: it is not issued yet, or it went to a business outside the EU, where the PDF is the invoice. |
+| `billstrato.email_required` | 400 | Enter an e-mail address for the confirmation | Enter an e-mail address so the confirmation can be sent. |
+| `billstrato.entitlement_in_use` | 409 | The entitlement does not exist or is still in use | Remove the entitlement from every product first. |
+| `billstrato.entitlement_kind_fixed` | 409 | The kind of an entitlement cannot change | Create a new entitlement instead of changing its kind. |
+| `billstrato.entitlement_not_found` | 400, 404 | Entitlement … does not exist | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.entitlement_required` | 400 | Choose the entitlement the reward grants | Choose the entitlement the reward grants. |
+| `billstrato.event_not_found` | 404 | event not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.icon_not_square` | 400 | The icon should be about square, it is shown in a circle or a square | Upload a square icon. |
+| `billstrato.idempotency_key_reused` | 422 | This key was used for a different booking | Use a new Idempotency-Key for a different request; reuse a key only to retry the same request. |
+| `billstrato.idempotency_key_too_long` | 400 | Idempotency-Key is limited to 255 characters | Keep Idempotency-Key under 255 characters. |
+| `billstrato.identified_customer_required` | 403 | Sign the customer in first: an offer code is personal | Sign the customer in before handing out a personal offer code. |
+| `billstrato.ids_required` | 400 | Paste at least one id | Send at least one id. |
+| `billstrato.image_too_large` | 400 | The image is too large once decoded. Use a smaller one, a logo needs about 600 pixels | Upload a smaller image (about 600 pixels is enough). |
+| `billstrato.import_finished` | 409 | The import has finished already | Start a new import instead. |
+| `billstrato.import_not_found` | 404 | import not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.inbound_event_not_found` | 404 | The event does not exist or its payload was already deleted | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.insufficient_credits` | 402 | The balance is …, … needed | Do not unlock: the balance is too low. Offer a credit pack. |
+| `billstrato.invalid_amount` | 400 | The amount is out of range | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_app_user_id` | 400 | app_user_id is 1 to 255 characters | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_attributes` | 400 | attributes must be a JSON object | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_chart` | 400 | chart is SKR03 or SKR04 | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_code` | 400 | Codes use letters, digits, dash and underscore | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_country` | 400 | Use a two-letter country code, e.g. DE | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_credentials` | 400 | credentials must be an object of strings | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_credits` | 400 | Credit entitlements need a positive amount | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_csv` | 400 | The CSV has no header row | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_currency` | 400 | Currency must be a three letter code | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_customer_token` | 401 | The customer token is missing, expired or belongs elsewhere | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_discount` | 400 | percent_bps is required, 2000 means 20 percent | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_domain` | 400 | Enter a domain like example.com | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_email` | 400 | The e-mail address is not valid | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_environment` | 400 | environment is sandbox or production | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_event` | 400 | The event is not JSON | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_existing_owners` | 400 | existing_owners is apply_now, at_renewal or keep | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_expiry` | 400 | expires_at is the expiration date of the codes and must lie in the future | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_field` | 400 |  | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_identifier` | 400 | Identifiers use lower case letters, digits, dot, dash and underscore | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_image` | 400 | The file must be sent as base64 | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_image_url` | 400 | Image URLs must use https | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_interval` | 400 | Subscription prices need an interval of day, week, month or year | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_items` | 400 | A checkout has 1 to 100 items | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_kind` | 400 | kind is logo or icon | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_manage_link` | 401 | This link is invalid or expired. Ask for a new one in the app. | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_month` | 400 | Use YYYY-MM | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_offer_codes` | 400 | … | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_options` | 400 | options must be an object | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_origin` | 400 | Origins look like https://example.com | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_payload` | 400 | The webhook body is not JSON | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_payment_method` | 400 | Unknown payment method | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_period` | 400 | from and to are days (YYYY-MM-DD), at most one year apart | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_preset` | 400 | Unknown key preset | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_price` | 400 | The price is not recurring | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_publishable_key` | 401 | The publishable key is missing or was revoked | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_quantity` | 400 | The quantity is out of range | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_receipt` | 400 | The app receipt cannot be read | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_redirect_url` | 400 | Redirect URLs must use https or an app link | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_request` | 400 | Send subscription_uuid or order_uuid | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_return_url` | 400 | return_url must be an http(s) URL of at most … characters | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_scope` | 400 | data_scope is customers or platform | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_signature` | 400, 401 | The webhook signature is invalid | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_source` | 400 | Unknown import source | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_status` | 400 | status is open, resolved or withdrawn | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_store_offer` | 400 | … | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_totp_code` | 401 | The authenticator code is not correct | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_translations` | 400 | translations is an object of texts | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_url` | 400 | The forwarding URL must be a valid https URL | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_uuid` | 400 | An id in the request is not a UUID | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_vat_id` | 400 | This does not look like a VAT id of …, e.g. …123456789 | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_webhook_url` | 400 | The webhook URL is not valid | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.key_not_found` | 404 | key not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.key_scope` | 403 | The key belongs to another workspace | Use a key of the same workspace. |
+| `billstrato.last_tenant_admin` | 409 | A workspace needs at least one admin | Make someone else admin first. |
+| `billstrato.legal_request_not_found` | 404 | legal request not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.member_not_found` | 404 | member not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.member_removed` | 409 | This member was removed | The person was removed; invite them again. |
+| `billstrato.migration_not_open` | 409 | This migration is done, canceled or unknown | The price migration is finished or canceled. |
+| `billstrato.missing_entitlement` | 403 | Single sign-on is not part of this workspace's contract | The workspace's contract does not include this enterprise feature; talk to Billstrato. |
+| `billstrato.mixed_currencies` | 400 | All items must share one currency | Use one currency per checkout. |
+| `billstrato.mixed_items` | 400 | Subscriptions and one-time items need separate checkouts | Sell subscriptions and one-time items in separate checkouts. |
+| `billstrato.month_not_over` | 400 | … is not over yet | Wait until the month has ended. |
+| `billstrato.name_mismatch` | 400 | Type the name of the workspace exactly as shown | Type the workspace name exactly as shown. |
+| `billstrato.no_closure` | 409 | No closure is scheduled | Nothing to cancel. |
+| `billstrato.no_offer_code_pool` | 409 | Set this discount up as an App Store offer code pool first | Set the discount up as an App Store offer code pool first. |
+| `billstrato.no_price_change` | 404 | There is no open price change for this subscription | There is nothing to decide for this subscription. |
+| `billstrato.no_product` | 409 | Create a … with a price first | Create the product kind the message names, with a price, then play the scenario. |
+| `billstrato.no_provider` | 409 | Connect a provider that can sell this first | Connect a provider that can sell this kind of product in this environment. |
+| `billstrato.no_provider_account` | 409 | Stripe does not know this customer yet | The customer has not bought through Stripe yet, so there is no portal. |
+| `billstrato.not_a_credit_balance` | 400 | … is not a credit balance | Use an entitlement of kind credits. |
+| `billstrato.not_anonymous` | 409 | Only anonymous customers can be merged into another account | Only anonymous customers can be merged into an account. |
+| `billstrato.not_refundable` | 409 | Only successful charges can be refunded | Only successful charges can be refunded. |
+| `billstrato.nothing_to_decide` | 409 | This price change needs no answer | This price change needs no answer. |
+| `billstrato.notice_too_short` | 400 | Give customers at least 30 days notice | Pick an effective date at least 30 days ahead. |
+| `billstrato.objection_not_found` | 404 | objection not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.objection_period_over` | 409 | This sub-processor is already in effect; objections are possible until it starts | The sub-processor is already in effect. |
+| `billstrato.offer_code_budget` | 409 | This quarter already has … of … codes ordered | This quarter's offer code budget is used up; raise it or wait. |
+| `billstrato.offer_codes_exhausted` | 409 | No offer code is available right now. Try again tomorrow. | No offer code is left right now; try again tomorrow or order more. |
+| `billstrato.offering_not_found` | 404 | offering not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.order_not_found` | 404 | order not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.origin_not_allowed` | 403 | This origin is not allowed for the publishable key | Add the web origin to the publishable key's allowed origins. |
+| `billstrato.payload_too_large` | 413 | The webhook body is too large | The provider sent a body over the limit; nothing to do on your side. |
+| `billstrato.price_archived` | 409 | … is no longer sold | Sell the product's current price instead. |
+| `billstrato.price_mismatch` | 400 | The new price must have the same currency and billing period | Migrate only between prices with the same currency and billing period. |
+| `billstrato.price_not_found` | 404 | price not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.price_required` | 403 | Clients can only buy catalog prices | Clients can only buy catalog prices; create the price in the catalog. |
+| `billstrato.product_kind_fixed` | 409 | The kind of a product cannot change | Create a new product instead of changing its kind. |
+| `billstrato.product_not_found` | 404 | product not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.project_archived` | 403 | The project of this key is archived | Use a key of an active project. |
+| `billstrato.project_not_found` | 404 | project not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.project_required` | 400 | project_uuid and environment are required | Send project_uuid and environment, or use a project-bound key. |
+| `billstrato.provider_cannot` | 409 | … is not available | The provider does not offer this action (see provider limits). Do it at the provider or choose another provider. |
+| `billstrato.provider_error` | 502 | The provider could not confirm the webhook | The provider failed; read the message. Retry later for timeouts. |
+| `billstrato.provider_not_connected` | 409 | Google Play is not connected in … | Connect the provider in this environment first. |
+| `billstrato.provider_not_found` | 404 | provider not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.public_mailbox_domain` | 400 | Public mailbox domains cannot be used for single sign-on | Use your company's own domain for single sign-on. |
+| `billstrato.purchase_belongs_to_other_customer` | 409 | This purchase already belongs to another customer | The project's restore policy refuses transfers; change it in Settings or restore on the original account. |
+| `billstrato.rate_limited` | 429 | Too many webhooks for this connection. The provider retries. | Wait for Retry-After seconds, then retry with the same Idempotency-Key. |
+| `billstrato.reauth_unavailable` | 403 | Turn on a second factor first: closing a workspace needs a fresh proof that it is you | Turn on a second factor first. |
+| `billstrato.referral_code_not_found` | 404 | referral code not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.referral_code_required` | 400 | Send referral_code or install_referrer | Send referral_code or install_referrer. |
+| `billstrato.refund_too_large` | 409 | Only … … can still be refunded | Refund at most the amount the message names. |
+| `billstrato.remove_self` | 409 | You cannot remove yourself. Another admin can. | Another admin removes you. |
+| `billstrato.request_in_progress` | 409 | The first request with this Idempotency-Key is still running | Wait a moment and retry: the first request with this Idempotency-Key is still running. |
+| `billstrato.revenuecat_key_required` | 400 | A RevenueCat secret API key (v2, sk_…) and the project id are needed | Send a RevenueCat v2 secret key and the project id. |
+| `billstrato.role_not_assignable` | 403 | You cannot hand out this role | Choose a workspace role you may hand out. |
+| `billstrato.same_price` | 400 | Choose a different new price | Choose a different new price. |
+| `billstrato.sandbox_customer_limit` | 403 | The sandbox holds up to … customers per project. Erase test customers, or go to production. | Erase test customers or move to production. |
+| `billstrato.sandbox_only` | 403 | Scenarios only run in the sandbox | Scenarios run only with sandbox keys. |
+| `billstrato.scenario_not_found` | 404 | scenario not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.self_referral` | 409 | Customers cannot refer themselves | Customers cannot refer themselves. |
+| `billstrato.service_key_scope_escalation` | 403 | You cannot create a key with more rights than you have | Create keys with at most your own rights. |
+| `billstrato.start_first` | 409 | Play "Subscription starts" for this user and product first | Play 'Subscription starts' for this customer and product first. |
+| `billstrato.store_offer_not_found` | 404 | store offer not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.sub_processor_not_found` | 404 | sub processor not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.subscription_ended` | 409 | An ended subscription cannot be resumed; start a new one | The subscription has ended and cannot be resumed. Start a new subscription with a checkout (or a new scenario in the sandbox). |
+| `billstrato.subscription_not_found` | 404 | subscription not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.too_many_domains` | 409 | A workspace verifies at most 20 domains | Stay within the limit in the message: split the request or remove old entries. |
+| `billstrato.too_many_packages` | 400 | An offering has at most 30 packages | Stay within the limit in the message: split the request or remove old entries. |
+| `billstrato.too_many_prices` | 400 | A product has at most 50 prices | Stay within the limit in the message: split the request or remove old entries. |
+| `billstrato.too_many_rows` | 400 | The file is too long; split it | Stay within the limit in the message: split the request or remove old entries. |
+| `billstrato.too_many_scim_tokens` | 409 | A workspace has at most 5 SCIM tokens. Rotate instead. | Stay within the limit in the message: split the request or remove old entries. |
+| `billstrato.transaction_not_found` | 404 | transaction not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.unknown_event_type` | 400 | … is not an event type | Use an event type from the atlas. |
+| `billstrato.unsupported` | 422 | Mollie subscriptions support codes for the first payment only | The provider does not support this; the message says what works instead. |
+| `billstrato.use_credits` | 400 | … is a credit balance. Use the credits endpoint. | Book credits with POST /customers/credits, not with grants. |
+| `billstrato.vault_error` | 500 | The offer code cannot be opened | An internal error; it is logged. Retry, and contact support if it stays. |
+| `billstrato.webhook_endpoint_not_found` | 404 | webhook endpoint not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.workspace_not_found` | 404 | workspace not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.wrong_environment` | 409 | The webhook belongs to the other environment | The event belongs to the other environment; check webhook URLs per environment. |
+| `billstrato.wrong_password` | 401 | The password is not correct | Enter the correct password. |
+| `invalid_request` | 400 |  | A field failed validation; field_errors names it. |
+| `unauthorized / invalid_authorization_header` | 401 |  | Send Authorization: Bearer <secret key>. |
+| `forbidden` | 403 |  | The key lacks the permission; use a key with a fitting preset. |
+| `rate_limited` | 429 |  | Wait Retry-After seconds. |
+| `internal_server_error` | 500 |  | Retry with the same Idempotency-Key; it is logged. |
+
+## Providers
+
+| Capability | Apple App Store | Klarna | Mollie | PayPal | Google Play | Stripe |
+|---|---|---|---|---|---|---|
+| Recurring subscriptions | yes | – | yes | yes | yes | yes |
+| One-time purchases | yes | yes | yes | yes | yes | yes |
+| Hosted checkout link from Billstrato | – | yes | yes | yes | – | yes |
+| Billstrato creates products and prices at the provider | – | – | – | yes | yes | yes |
+| Import products from the provider | yes | – | – | – | yes | yes |
+| Promotion codes synced to the provider | – | – | – | – | – | yes |
+| Refunds from Billstrato | – | yes | yes | yes | yes | yes |
+| Partial refunds | – | yes | yes | yes | – | yes |
+| Cancel from Billstrato | – | – | yes | yes | yes | yes |
+| Pause collection | – | – | – | yes | – | yes |
+| Give free days | yes | – | yes | – | yes | yes |
+| Change plan | – | – | yes | yes | – | yes |
+| Family Sharing | yes | – | – | – | – | – |
+| Billstrato registers the provider webhook for you | – | yes | yes | yes | – | yes |
+| Amounts sent with each checkout (no catalog at the provider) | – | yes | yes | – | – | – |
+
+**Apple App Store**
+
+- Products and prices are created in App Store Connect, then imported or mapped.
+- Only Apple and the customer can refund or cancel.
+- Price increases need the customer's consent in the App Store.
+- Promotion codes work as Apple offer codes or signed promotional offers only (App Review 3.1.1).
+
+**Klarna**
+
+- One-time payments only, no subscriptions.
+- No refund webhooks: refunds are found by the daily reconciliation.
+
+**Mollie**
+
+- No customer portal: the manage link opens Billstrato's page, which can cancel; a new payment method needs a new checkout.
+- SEPA renewals take days: access is kept for 6 days after the period end before the renewal counts as missed.
+- Plan changes take effect at the next payment.
+
+**PayPal**
+
+- No promotion codes on subscriptions.
+- Whole amounts only in HUF, TWD and JPY.
+
+**Google Play**
+
+- Refunds and cancellation work through the Google Play Developer API.
+- Price changes use Google's price migration, which informs users itself.
+
+**Stripe**
+
+- Disputes on subscription charges are booked but do not end access by themselves.
+- Renewals that need 3-D Secure raise subscription.action_required.
+
+## Edge cases
+
+### Free trial reuse
+
+One free trial per customer and access (same entitlements), across providers, ever. A second checkout gets no trial.
+
+### Paying twice
+
+Billstrato's checkout refuses a second renewing subscription for access the customer already has (already_subscribed) and reuses an open identical checkout. Store purchases cannot be stopped and raise a duplicate event. Lifetime products cannot be bought twice (already_owned).
+
+Events: `subscription.duplicate`, `order.duplicate`
+
+### Refunds
+
+Refunds end access for subscriptions when the merchant chooses revoke_access, always for refunded lifetime orders, and take back credits that were booked. Retrying a refund never refunds twice.
+
+Events: `refund.succeeded`, `subscription.revoked`, `order.refunded`
+
+### Chargebacks
+
+A dispute pauses lifetime access; winning it restores access and credits. Stripe inquiries are not chargebacks.
+
+Events: `chargeback.succeeded`, `order.disputed`, `order.dispute_won`, `chargeback_reversal.succeeded`
+
+### Apple refund of an old period
+
+Refunding a past month books the refund but keeps the current paid period.
+
+Events: `refund.succeeded`
+
+### Failed renewals and grace
+
+Access stays during the provider's grace period, then the subscription becomes past_due. Late renewals are expected for 24 hours (6 days for Mollie SEPA) and checked with the provider before access ends.
+
+Events: `subscription.grace_period_entered`, `subscription.payment_failed`, `subscription.billing_recovered`
+
+### 3-D Secure on renewals (SCA)
+
+When the bank wants the customer to confirm a renewal, Billstrato tells you with a link to confirm.
+
+Events: `subscription.action_required`
+
+### Missed webhooks
+
+A daily reconciliation per connection asks every provider what changed (Apple notification history, Google voided purchases, Klarna orders, Stripe/PayPal/Mollie events) and applies it once.
+
+### Out-of-order and duplicate webhooks
+
+Every provider change is applied under a per-customer lock with a stale-update guard; the same change applied twice does nothing.
+
+### Product changes
+
+When a product unlocks something else, the owner of the change decides: apply_now, at_renewal or keep. Lifetime buyers never lose access unless explicitly chosen.
+
+Events: `product.entitlements_changed`, `customer.product_changed`
+
+### Price changes
+
+Running subscriptions keep their price. A migration moves them with at least 30 days notice; increases need the customer's consent, otherwise the subscription ends with its paid period.
+
+Events: `subscription.price_change_scheduled`, `subscription.price_change_accepted`, `subscription.price_change_declined`, `subscription.price_change_applied`
+
+### Restores on another account
+
+The project's transfer policy decides: move the purchase, refuse with 409, or share it.
+
+Events: `customer.purchase_transferred`, `customer.purchase_shared`
+
+### Family Sharing
+
+Family members get access with ownership family_shared and no revenue; access ends when sharing stops.
+
+Events: `subscription.revoked`
+
+### Credits
+
+Every booking has a key and counts once. Consumption never goes below zero, also under parallel requests. Yearly plans can refill monthly.
+
+Events: `credits.granted`, `credits.consumed`, `credits.deducted`
+
+### GDPR erasure
+
+Erase stops renewals at the provider first, then removes personal data; bookings stay without personal data.
+
+Events: `customer.erased`
+
+### Cancellation and withdrawal buttons
+
+Hosted § 312k and § 356a BGB pages, anonymous or personal links; declarations reach you as events and in the console.
+
+Events: `legal.cancellation_received`, `legal.withdrawal_received`
+
+### Expired checkouts paid later
+
+A late payment still completes the order and counts the discount code again.
+
+Events: `checkout.completed`
+
+### Provider limits
+
+Every action a provider cannot do answers 409 provider_cannot with a sentence that says why, before anything is sent.
+
+## Sandbox scenarios
+
+Play them with POST /events/simulate (sandbox keys only).
+
+| Scenario | What happens |
+|---|---|
+| `subscription_started` | Subscription starts: First payment succeeds, access is granted. |
+| `trial_started` | Trial starts: 14 free days, no charge. |
+| `renewal` | Renewal: Trial converts or a new period is paid. |
+| `cancel` | Customer cancels: Auto-renew turns off, access stays until the period ends. |
+| `uncancel` | Customer changes their mind: Auto-renew turns on again. |
+| `billing_issue` | Renewal fails: Grace period: access continues while the provider retries. |
+| `billing_retry` | Grace period runs out: Access ends, the provider keeps retrying. |
+| `billing_recovered` | Payment recovered: The retry succeeded. |
+| `pause` | Subscription paused: No access until it resumes. |
+| `resume` | Subscription resumes: Access is back. |
+| `expire` | Subscription ends: Access is gone. |
+| `refund` | Refund: The last payment is refunded and access revoked. |
+| `chargeback` | SEPA chargeback: The bank takes the money back, access ends. |
+| `family_shared` | Family Sharing: A family member gets access without paying. |
+| `family_revoked` | Family Sharing ends: The organizer stops sharing. |
+| `order_paid` | One-time purchase: A product or credit pack is paid. |
+| `order_pending` | Bank transfer pending: The order waits for the money. |
+| `order_refunded` | One-time purchase refunded: A purchase and its full refund. |
+
+
+---
+
+<!-- https://billstrato.com/docs/testing -->
+
+# Testing
+
+## Scenarios
+
+The sandbox plays billing stories without any provider. They run through the same state machine as real webhooks, send the same events and are delivered the same way.
+
+```bash
+curl https://api.billstrato.com/api/v1/events/simulate \
+  -H "Authorization: Bearer sk_test_..." \
+  -H "Content-Type: application/json" \
+  -d '{ "scenario": "billing_issue", "app_user_id": "ci_user" }'
+```
+
+| Scenario | What happens |
+|---|---|
+| `subscription_started` | First payment succeeds |
+| `trial_started` | 14 free days |
+| `renewal` | Trial converts, or the next period is paid |
+| `cancel`, `uncancel` | Auto-renew off and on |
+| `billing_issue` | Renewal fails, grace period |
+| `billing_retry` | Grace period is over, no access |
+| `billing_recovered` | The retry worked |
+| `pause`, `resume` | Paused and back |
+| `expire` | Over |
+| `refund` | Refunded and revoked |
+| `chargeback` | SEPA chargeback |
+| `family_shared`, `family_revoked` | Apple Family Sharing |
+| `order_paid`, `order_pending`, `order_refunded` | One-time purchases |
+
+A continuous integration run can start with a fresh `app_user_id`, play a story and assert on `GET /customers/info`. No clocks to wait for.
+
+## Provider sandboxes
+
+Connect the test mode of each provider in the sandbox of your project: Stripe test keys, PayPal sandbox apps, Mollie test keys, Klarna playground, App Store sandbox and TestFlight, Google Play license testers. [Connect real sandboxes](/docs/sandboxes) walks through each one.
+
+## Local webhooks
+
+Your machine needs a public address to receive webhooks from us. Any tunnel works. Or use the Playground and read the events in the inspector.
+
+
+---
+
+<!-- https://billstrato.com/docs/sandboxes -->
+
+# Connect real sandboxes
+
+The Playground plays billing stories without any provider. Before you go live, run the same stories through each provider's own test mode. Everything below happens in the **sandbox** environment of your project; no real money moves.
+
+Each connection has a **Check now** button on the Providers page. It verifies the credentials, the webhook registration, the permissions Billstrato needs, and whether events actually arrive. It also says what to do about anything that is wrong. Run it after every change.
+
+## Before you start: a public webhook URL
+
+Providers deliver events over the internet. On a laptop, `http://127.0.0.1:8090` is invisible to them, and **Check now** says so.
+
+```bash
+# any tunnel works; cloudflared needs no account for a quick test
+cloudflared tunnel --url http://127.0.0.1:8090
+# → https://random-words.trycloudflare.com
+```
+
+Then start the API with:
+
+| Variable | Value | Why |
+|---|---|---|
+| `BILLSTRATO_PUBLIC_API_URL` | `https://random-words.trycloudflare.com` | Base of every webhook URL Billstrato hands to providers |
+| `PUBLIC_WEB_ORIGIN` | `http://localhost:5173` | Where hosted pages and checkout returns link to |
+| `CORS_ORIGINS` | `http://localhost:5173` | The console's origin |
+
+After changing the public URL, press **Replace credentials** on each connection so Stripe and PayPal register the new address. Quick tunnels get a new name on every start; for daily work use a named Cloudflare tunnel or a reserved ngrok domain.
+
+To see what arrived, open **Webhooks → From providers** in the console: every verified provider event, with its original payload, for 30 days. **Providers → Last event** shows the time of the newest one.
+
+## Stripe (test mode)
+
+1. In the Stripe Dashboard switch to **Test mode**, then **Developers → API keys**. Create a restricted key (`rk_test_…`) with write access to Checkout, Customers, Products, Prices, Coupons, Subscriptions, Refunds and Webhook Endpoints, and read access to Invoices, Charges, Disputes, Events and Account. A secret key `sk_test_…` also works.
+2. Paste it under **Providers → Stripe** in the sandbox. Billstrato registers the webhook itself (API version pinned), so there is nothing to copy.
+3. Save a product in the catalog. It appears in Stripe within seconds.
+
+Test a purchase: create a checkout from the Playground or your app and pay with:
+
+| Card | Result |
+|---|---|
+| `4242 4242 4242 4242` | Succeeds |
+| `4000 0025 0000 3155` | Asks for 3-D Secure |
+| `4000 0000 0000 0341` | Attaches, then the renewal fails |
+| SEPA `DE89 3704 0044 0532 0130 00` | Succeeds after a delay |
+
+**Renewals without waiting:** create a product price with the interval **day**, or use Stripe **test clocks**. A checkout session cannot run on a clock, but a subscription created in Stripe on a test-clock customer with metadata `billstrato_customer=<Billstrato customer id>` is picked up like any other. Advance the clock and watch `subscription.renewed` arrive. A clock holds at most a few customers and deleting it removes them.
+
+## PayPal (sandbox)
+
+1. On developer.paypal.com choose **Sandbox → Apps & Credentials**, create a REST app and enable **Subscriptions** in its features.
+2. Paste client ID and secret in the sandbox. Billstrato registers the webhook; **Check now** confirms the webhook id matches, because PayPal signatures are checked against it.
+3. Under **Sandbox accounts** use the generated *Personal* account to approve checkouts.
+
+PayPal needs the buyer to approve every subscription in the browser, so there is no fully automatic test. For quick renewals use a price with the interval **day**.
+
+## Mollie (test mode)
+
+1. **Developers → API keys** in the Mollie Dashboard, copy the `test_…` key.
+2. Paste it in the sandbox. Mollie gets the callback address with every payment, so there is nothing to register. The URL must still be public.
+3. Activate **Cards** or **SEPA Direct Debit**: subscriptions start with a first payment by one of them. **Check now** warns when neither is active.
+
+The Mollie test checkout lets you pick the outcome: *paid*, *failed*, *canceled*, *expired*. Later subscription payments are created on their due date; Mollie has no time travel, so use a daily price or the Playground for long stories.
+
+## Klarna (playground)
+
+1. In the Klarna Merchant Portal open the **playground** and create API credentials for Europe (`PK…` username and a password).
+2. Paste both in the sandbox. Billstrato uses `api.playground.klarna.com` there and `api.klarna.com` in production; playground keys only work on the playground host.
+3. Pay with Klarna's sample customers for the country of the checkout (see Klarna's test data page). Klarna is one-time only; refunds are polled once a day because Klarna sends no refund webhooks.
+
+## App Store (sandbox)
+
+1. App Store Connect → **Users and Access → Integrations → In-App Purchase**: generate a key. Note the issuer ID and key ID, download the `.p8`.
+2. Paste bundle ID, issuer ID, key ID and the key in the sandbox.
+3. App Store Connect → your app → **App Information → App Store Server Notifications**: paste the webhook URL from the Providers page into **Sandbox Server URL**, version 2.
+4. Press **Check now**. Billstrato asks Apple for a test notification and reports whether Apple reached it, with Apple's reason when it did not. With the optional App Store Connect key, it also compares the configured URL with its own.
+5. Create a **Sandbox Apple Account** under Users and Access → Sandbox and sign in with it on the device (Settings → App Store → Sandbox Account).
+
+Sandbox renewals are fast: the renewal rate per tester can be set in App Store Connect (a month in a few minutes). TestFlight builds use the sandbox too, with their own daily renewal rate.
+
+**Do not test with Xcode's StoreKit configuration file.** Those transactions are signed by a local Xcode certificate, not by Apple, and Billstrato refuses them by design. Use a sandbox account on a device or TestFlight.
+
+## Google Play (license testing)
+
+Google has no separate sandbox: test purchases run in your real app on the Play Console, made by **license testers**.
+
+1. Google Cloud: create a service account, enable the **Google Play Android Developer API**, download its JSON key.
+2. Play Console → **Users and permissions**: invite the service account with *View financial data* and *Manage orders and subscriptions*.
+3. Paste package name and service account JSON in the sandbox. Connect the same app again in production when you go live.
+4. Pub/Sub: create a topic, grant `google-play-developer-notifications@system.gserviceaccount.com` the *Pub/Sub Publisher* role, and set the topic in **Monetization setup**. Create one **push subscription per environment** to the matching webhook URL. Test and real purchases share the topic; each environment keeps its own and ignores the other's.
+5. Play Console → **Setup → License testing**: add the Google accounts of your testers, then install the app from an internal testing track.
+6. **Monetization setup → Send test notification**, then look at **Last event** on the Providers page.
+
+License-tester subscriptions renew quickly: a monthly plan about every 5 minutes, at most six times. Use the test cards Google offers in the purchase sheet ("always approves", "always declines").
+
+## A test run end to end
+
+1. Connect the provider in the sandbox and press **Check now** until everything is green.
+2. Save a product with an entitlement, e.g. `pro`.
+3. Buy it with the test method above.
+4. Watch **Webhooks → From providers** (the provider's event), **Customers** (the customer owns `pro`) and **Webhooks → To your server** (your signed events).
+5. Let it renew, cancel it, refund it. Each step appears in the same three places.
+
+The repository contains an automated version for CI: `tests/live` (Robot Framework) runs against a real API with your sandbox credentials in the environment, and `scripts/live_check.py` checks credentials and the webhook URL before you start. Both skip any provider without credentials.
+
+
+---
+
+<!-- https://billstrato.com/docs/switching -->
+
+# Switching from RevenueCat or Stripe Billing
+
+Moving a live app is a cut-over, not a rewrite. Your customers keep their subscriptions at Apple, Google and Stripe; Billstrato only has to learn who owns what, and then receive the notifications from now on.
+
+The plan below keeps your old system working until Billstrato has proven itself. Nobody loses access on the way, and you can stop at any step.
+
+## The plan
+
+1. **Connect the providers** in Billstrato with the same accounts: App Store (In-App Purchase key), Google Play (service account), Stripe. Map or import the catalog, so every store product has its Billstrato product and entitlements.
+2. **Forward the store notifications.** Apple sends App Store Server Notifications to one URL only. Put Billstrato's URL into App Store Connect and let Billstrato forward every notification, unchanged, to your old URL (for RevenueCat: the Apple server-to-server URL from its dashboard). Both systems now see every renewal. Google Play: add a second Pub/Sub push subscription for Billstrato; the old one stays. Stripe: Billstrato adds its own webhook endpoint; the old one stays.
+3. **Import** the existing customers and purchases (below). Start with a dry run, read the report, then run it for real. Imports are safe to repeat.
+4. **Ship the app update** that uses the Billstrato SDK. Older app versions keep working: they still talk to the old system, and the store notifications keep Billstrato up to date. StoreKit 1 apps can send their app receipt to Billstrato as it is.
+5. **Compare** for a week: entitlements in Billstrato against the old system for the same users.
+6. **Switch off** the forwarding and the old webhooks.
+
+## Importing
+
+**Console → Import**, or `POST /api/v1/imports/start` with a secret key. Every import runs in the background; the console shows the progress and a report of every row that could not be matched.
+
+| Source | What you give | How a row becomes a purchase |
+|---|---|---|
+| RevenueCat export | The CSV of a scheduled data export (transactions) | App Store: looked up at Apple by the original transaction id. Google Play: the export only knows the order id, so the purchase is linked to the customer and granted until its end date; the first Google notification attaches it for good. Promotional: a grant until the end date. Stripe: looked up at Stripe. |
+| RevenueCat API | A RevenueCat secret API key (v2) and the project id | Customers, aliases, subscriptions and purchases are read page by page; store ids are looked up at Apple, Google and Stripe. The key is sealed for the run and deleted when it ends. |
+| App Store | A list of original transaction ids | Looked up at Apple. The `appAccountToken` names the customer if your app set it; otherwise the purchase waits under the Apple id until your app signs in. |
+| Google Play | A list of purchase tokens (`product_id:token` for one-time products) | Looked up at Google. |
+| Stripe | Nothing: every subscription of the connected account | The app user id comes from a rule: `auto` (metadata `app_user_id`, else the Stripe customer id), `metadata:<key>`, `email` or `customer_id`. |
+| CSV | `app_user_id, provider, store_id, product_id, email, entitlements, expires_at` | Like the store lists above. `provider` `grant` gives the entitlements until `expires_at` without a store. |
+
+**Nothing from a file unlocks money by itself.** Store ids are looked up at Apple, Google and Stripe, and only their signed answer creates a subscription. Grants are the exception: they say "until", and you see each one in the report.
+
+**Webhooks stay quiet.** Imported purchases do not send events to your endpoints unless you switch on *Send events for imported purchases*. They are stored and visible in the console either way.
+
+**Conflicts are reported, not resolved.** If a purchase already belongs to another customer in Billstrato, the row is reported as a conflict and left alone.
+
+**Report.** Each row ends as `imported`, `updated`, `granted`, `linked`, `conflict`, `unmatched` (the store does not know the id in this environment), `skipped` (unsupported store, unknown entitlement, ended access) or `failed`. A dry run reports `would_import`, `would_update`, `would_grant` and `would_link`.
+
+Sandbox purchases go into the sandbox environment, production into production: run the import once per environment.
+
+## Several apps in one project
+
+An iOS and a macOS app, or two Android packages, can share one project and one customer base. Connect the App Store or Google Play once per app: each connection is told apart by its bundle ID or package name and gets its own notification URL. Receipts pick the right app by themselves.
+
+## StoreKit 1 apps
+
+Send the base64 app receipt (`Bundle.main.appStoreReceiptURL`) as `app_receipt` to `POST /api/v1/client/receipts/app_store`. Billstrato reads the transaction ids from it and asks Apple for each; the receipt's own signature is not relied on, because Apple has retired that check.
+
+
+---
+
+<!-- https://billstrato.com/docs/checkout -->
+
+# Checkout
+
+One call, four providers. The answer holds the address of the hosted payment page.
+
+```bash
+curl https://api.billstrato.com/api/v1/checkout/create \
+  -H "Authorization: Bearer sk_live_..." \
+  -H "Idempotency-Key: order-1001" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "provider": "auto",
+    "app_user_id": "user_42",
+    "items": [{ "price_uuid": "0f7c...", "quantity": 1 }],
+    "payment_methods": ["sepa_debit", "apple_pay"],
+    "discount_code": "LAUNCH20",
+    "success_url": "https://shop.example/thanks",
+    "cancel_url": "https://shop.example/cart"
+  }'
+```
+
+## What the buyer sees
+
+Always the payment page of the provider, never a form of Billstrato: Stripe Checkout, the PayPal approval page, the Mollie checkout, Klarna's hosted payment page. Card data, 3-D Secure and bank logins stay with the provider. Billstrato only creates the page and learns the result from the provider's webhook.
+
+## Provider
+
+`auto` takes the first connected provider that can sell these items, in the order Stripe, Mollie, PayPal, Klarna. If you name `payment_methods`, a provider that offers one of them goes first. Or name the provider yourself.
+
+## Items
+
+- `{ "price_uuid", "quantity" }` sells a catalog price.
+- `{ "name", "amount_minor", "currency", "quantity" }` sells anything, for example shipping. Only from your server: browsers and apps can only buy catalog prices.
+
+All items share one currency. Subscriptions are bought one at a time and not mixed with one-time items.
+
+## Payment methods
+
+Use the names of the provider that will handle the payment.
+
+| You want | Stripe | Mollie |
+|---|---|---|
+| Cards | `card` | `creditcard` |
+| Apple Pay, Google Pay | `apple_pay`, `google_pay` | `applepay` |
+| SEPA direct debit | `sepa_debit` | `directdebit` (recurring), start with `ideal` or `creditcard` |
+| iDEAL, Bancontact, EPS | `ideal`, `bancontact`, `eps` | same |
+| Klarna | `klarna` | `klarna` |
+| PayPal | `paypal` | `paypal` |
+
+Klarna with your own contract uses the provider `klarna` and is for one-time payments. Klarna for subscriptions goes through Stripe or Mollie.
+
+## Delayed money
+
+SEPA, bank transfer and some Klarna payments settle later. The checkout becomes `processing`, the order stays `pending` and unlocks nothing. When the money arrives you get `payment.succeeded` and `customer.entitlements_changed`. If it bounces, `payment.failed`.
+
+Treat `success_url` as a thank-you page, never as proof of payment.
+
+## From a browser or app
+
+Create a customer session on your server, then call `POST /client/checkout` with the publishable key and the session token. The price comes from your catalog, so nobody can invent one.
+
+## Managing a subscription
+
+People change their card, download invoices and cancel where they pay. One call gives you a single link that leads there:
+
+```bash
+curl https://api.billstrato.com/api/v1/subscriptions/manage_link   -H "Authorization: Bearer sk_live_..."   -H "Content-Type: application/json"   -d '{ "app_user_id": "user_42", "return_url": "https://shop.example/account", "expires_in_hours": 72 }'
+```
+
+```json
+{ "result": { "url": "https://billstrato.com/p/manage/bm_...", "direct_url": "https://billing.stripe.com/p/session/...", "kind": "portal", "expires_at": "..." } }
+```
+
+Put `url` behind your "Manage subscription" button or into an e-mail. When it is opened, Billstrato looks up who bills the customer and sends them on:
+
+| Provider | Where the customer lands |
+|---|---|
+| Stripe | The Stripe customer portal: payment method, invoices, cancel at period end. If your account has no portal configuration yet, Billstrato creates one with exactly these features. |
+| PayPal | Automatic payments in their PayPal account. The page also offers to cancel right away. |
+| Mollie | Mollie has no portal, so Billstrato shows a page with the subscription and a cancel button (§ 312k BGB). Changing the payment method means a new checkout. |
+| App Store | Apple's subscription settings. Only Apple can cancel or refund there. |
+| Google Play | The subscription in the Play Store, opened at the right product. |
+| Klarna | One-time payments only, nothing to manage. |
+
+With several running subscriptions the link first shows the list. `direct_url` is the provider page for right now; Stripe portal sessions expire after a few minutes, so do not store it. Apps without a server call `POST /client/subscriptions/manage_link` with the customer token; that link lasts an hour.
+
+Anyone with the link can cancel, so hand it only to the customer, and keep the time short.
+
+## Invoices and receipts: who sends what
+
+You are the seller, so receipts and invoices for your buyers come from your provider account, in your name and with your company data. Billstrato never issues them for you; it switches on what the provider can do, keeps the links and shows them.
+
+| Provider | What the buyer gets | What Billstrato keeps |
+|---|---|---|
+| Stripe | A receipt for every payment. With **Buyer invoices** on, also a proper invoice for one-time payments (Checkout `invoice_creation`). Subscriptions always get Stripe invoices. Whether Stripe e-mails them is set in your Stripe dashboard under customer e-mails. | `receipt_url`, `invoice_url`, `invoice_pdf` per payment |
+| Mollie | Mollie's payment confirmation. Mollie writes no invoices; send your own if you need them. | – |
+| PayPal | The PayPal receipt in the buyer's PayPal account and e-mail. | – |
+| Klarna | Klarna's purchase confirmation and its own payment reminders. | – |
+| App Store, Google Play | Apple and Google are the seller of record and send the receipt themselves. | – |
+
+Switch the options per project in **Settings → Buyer paperwork**:
+
+- **Buyer invoices**: an invoice for one-time Stripe payments. Stripe charges for these invoices; check your Stripe plan.
+- **Billing address**: `auto` asks only when the payment method needs it, `required` always asks.
+- **VAT id**: business buyers may enter their VAT id at checkout (Stripe), so your invoice can show reverse charge.
+
+The links arrive in every `payment.*` webhook (`transaction.receipt_url`, `invoice_url`, `invoice_pdf`), in `GET /customers/info`, and as `receipts` in the client API, so your app can show a "Download invoice" button without storing anything. The billing country and VAT id the buyer entered appear on the customer page. Erasing a customer removes all of it.
+
+**Do you need this at all?** For consumers in Germany a receipt is enough unless they ask for an invoice. Business buyers need a proper invoice (§ 14 UStG) for their input tax: turn on Buyer invoices and the VAT id, or send invoices from your own accounting tool using the webhook.
+
+## Prices and VAT
+
+Each project decides once, in **Settings → Tax and reporting**, whether catalog prices are **gross** (VAT included, required towards consumers in Germany by the PAngV) or **net** (VAT on top, for business buyers). Billstrato never decides whether VAT is owed; it passes your rates on and shows the right note.
+
+- **Rates**: a standard rate (19 % by default) and a reduced rate (7 %). A product with tax category `reduced` gets the reduced rate, `exempt` none, every other category the standard rate.
+- **Stripe**: prices carry `tax_behavior` (`inclusive` or `exclusive`) and every line a Stripe tax rate ("MwSt. 19 %") that Billstrato creates once in your account, so Stripe's receipts and invoices show the VAT. Turn on **Stripe Tax** instead to let Stripe compute VAT per buyer country (switch Stripe Tax on in your Stripe account first); products then carry a Stripe tax code.
+- **PayPal**: one-time orders list the VAT as `tax_total` for net prices; subscription plans carry the rate.
+- **Klarna**: every order line has `tax_rate` and `total_tax_amount` on gross prices, as Klarna requires.
+- **Mollie**: the Payments API takes one gross amount and has no VAT field; with net prices Billstrato adds the VAT to the amount.
+- **App Store, Google Play**: the stores are the seller of record, set the consumer price and pay the VAT themselves.
+
+A Stripe price keeps its tax behaviour for life. Changing gross to net later applies to prices created afterwards; change the price once to get a new one.
+
+Paywalls get the note to print next to a price: `tax` in `GET /client/catalog` (`behavior`, `rate_bps`, `note_de` "inkl. MwSt." or "zzgl. MwSt.", `note_en`). Hosted pages show it too. Checkouts answer with `tax_minor` and `tax_behavior`.
+
+## Reporting and bookkeeping
+
+**Analytics** (Revenue → Insights, or `GET /analytics/report`) are in one currency: every amount is converted with the ECB reference rate of its day (the latest published rate on or before that day, so weekends use Friday's). Days and months start in the project's time zone (default Europe/Berlin). MRR counts paid, renewing subscriptions; past-due subscriptions show apart as *at risk*, trials as *in trial*. Amounts without a rate yet are listed, never guessed.
+
+**Exports** (Revenue → Export, or `GET /analytics/export`, also with a read-only secret key) contain every succeeded payment, refund and chargeback of a period:
+
+- **CSV**: one row per transaction with VAT, net amount, provider fee, platform fee and the amount in your reporting currency.
+- **DATEV**: an EXTF *Buchungsstapel* (format 700, category 21) for your tax advisor, with the chart of accounts **SKR03** or **SKR04**. A payment books the provider's clearing account (Geldtransit) against the revenue account of its tax case; a refund books back; provider fees go to "Nebenkosten des Geldverkehrs". The Berater- and Mandantennummer, the start of the fiscal year, the chart and every account are set under **Settings → Tax and reporting**; the export can also ask for the other chart once (`chart=SKR04`).
+
+| Tax case | SKR03 | SKR04 |
+|---|---|---|
+| Revenue 19 % VAT | 8400 | 4400 |
+| Revenue 7 % VAT | 8300 | 4300 |
+| Services to EU businesses, reverse charge (§ 13b) | 8336 | 4336 |
+| Tax-free deliveries of goods within the EU (§ 4 Nr. 1b UStG) | 8125 | 4125 |
+| Services outside the EU, not taxable in Germany | 8338 | 4338 |
+| Tax-free exports of goods (§ 4 Nr. 1a UStG) | 8120 | 4120 |
+| Tax-free revenue (§ 4 Nr. 8 ff. UStG) | 8100 | 4100 |
+| Provider fees (Nebenkosten des Geldverkehrs) | 4970 | 6855 |
+| Provider balance until payout (Geldtransit) | 1360 | 1460 |
+
+**Which chart?** Use the one your tax advisor's DATEV books are kept in. SKR03 follows the business process and is common for small firms and freelancers; SKR04 follows the balance-sheet structure and is common for GmbHs and UGs. The mapping above is a proposal: let your tax advisor confirm it once, the reverse-charge account in particular is booked differently by some. Accounts you change apply to the chart you set them for.
+
+Transactions are records in the sense of the GoBD: Billstrato only ever changes their status (pending → succeeded or failed). Amount, currency and date never change, and a refund is a new transaction, not an edit. Keep the exports for ten years (§ 147 AO).
+
+**Sandbox reset** (Settings → Reset the sandbox, or `POST /projects/sandbox/reset` with the project's slug) deletes every sandbox customer with their subscriptions, orders, transactions, grants and credits, plus sandbox events and deliveries. Catalog, offerings, keys, connections and webhook endpoints stay; production is never touched. The reset is in the audit log.
+
+
+---
+
+<!-- https://billstrato.com/docs/mobile -->
+
+# iOS and Android
+
+The store handles the payment. Your app sends the receipt to Billstrato and gets back what the customer owns.
+
+## Session
+
+Your server creates a token for the signed-in user and hands it to the app.
+
+```bash
+curl https://api.billstrato.com/api/v1/customers/session \
+  -H "Authorization: Bearer sk_live_..." -d '{ "app_user_id": "user_42" }' \
+  -H "Content-Type: application/json"
+```
+
+Apps without login call `POST /client/anonymous` with the publishable key instead. After sign-up your server merges the two with `POST /customers/alias`.
+
+## iOS with StoreKit 2
+
+Put the customer id into the purchase, so renewals find their owner even if the app never reports them.
+
+```swift
+let result = try await product.purchase(options: [.appAccountToken(customerId)])
+
+if case .success(let verification) = result {
+    try await post("/api/v1/client/receipts/app_store",
+                   body: ["signed_transaction": verification.jwsRepresentation])
+    await verification.unsafePayloadValue.finish()
+}
+
+// Purchases made elsewhere: other devices, Ask to Buy, Family Sharing.
+for await update in Transaction.updates {
+    try await post("/api/v1/client/receipts/app_store",
+                   body: ["signed_transaction": update.jwsRepresentation])
+    await update.unsafePayloadValue.finish()
+}
+```
+
+Billstrato verifies the certificate chain up to Apple's root, the purpose of both certificates, the bundle id and the environment before it unlocks anything.
+
+**Promotional offers**: `POST /client/offers/app_store` signs them with your key.
+
+## Android with Play Billing
+
+```kotlin
+val params = BillingFlowParams.newBuilder()
+    .setObfuscatedAccountId(customerId)
+    .setProductDetailsParamsList(listOf(details))
+    .build()
+
+// In PurchasesUpdatedListener:
+post("/api/v1/client/receipts/play_store", mapOf(
+    "purchase_token" to purchase.purchaseToken,
+    "product_id" to purchase.products.first(),
+    "purchase_kind" to "subscription",   // or "one_time"
+))
+```
+
+Do not acknowledge or consume in the app. Billstrato does it **after** the unlock is stored, so a purchase is never consumed without its credits. Pending purchases (cash, bank) unlock when Google confirms them.
+
+## Promotion codes in the apps
+
+A code like `FRIENDS30` works on the web at once: pass it as `discount_code` to the checkout. Inside the apps the store takes the money, so the store has to know the discount. Ask Billstrato what to do with a code on the current platform:
+
+```bash
+curl https://api.billstrato.com/api/v1/client/discounts/resolve   -H "X-Billstrato-Key: pk_live_..." -H "X-Billstrato-Customer: cst_..."   -d '{ "code": "FRIENDS30", "platform": "ios", "store_product_id": "pro.monthly" }'
+```
+
+| Answer `kind` | What the app does |
+|---|---|
+| `apple_offer_code` | Opens `redeem_url`, or calls `presentOfferCodeRedeemSheet()` and shows `offer_code` to copy. |
+| `apple_promotional_offer` | Buys `store_product_id` with `Product.PurchaseOption.promotionalOffer(...)` and the returned `signature`. |
+| `google_offer` | Picks the subscription offer `offer_id` on `base_plan_id` and launches the purchase with its offer token. |
+| `checkout_discount` | Web only: passes the code to the checkout. |
+
+`409 discount_not_available_on_platform` means the merchant has not set the code up for this store. Show the normal price.
+
+**How it works per store.** Set it up in the console under Catalog, Discounts, Stores.
+
+- **App Store, one code per customer** (`offer_code_pool`). Apple reports only the name of the offer on a purchase, never the code that was typed. So Billstrato keeps a stock of one-time-use codes for one App Store offer and gives every signed-in customer an own code. That is how you know which customer redeemed which promotion. Billstrato orders new codes from App Store Connect when the stock runs low (production), or you import the CSV file Apple lets you download (sandbox and TestFlight). Codes are encrypted at rest and only shown to the customer they belong to.
+- **App Store, one shared code** (`custom_offer_code`). One custom code for everyone, e.g. on a poster. Redemptions are counted, but a friend's referral and a flyer look the same.
+- **App Store, promotional offer** (`promotional_offer`). Apple allows it only for customers who subscribe now or did before. Billstrato signs it with your In-App Purchase key.
+- **Google Play** (`developer_offer`). An offer on a base plan, e.g. one free month. Billstrato tells the app which offer to pick and counts the purchase when Google reports `offerId`.
+- **PayPal** has no promotion codes for subscriptions. Billstrato does not offer it there.
+
+What Apple expects from you:
+
+- App Store Connect key with the role App Manager (in the App Store connection, next to the In-App Purchase key). Billstrato needs it to order codes and to read the offer's reference name.
+- Put the offer on the SKU it is meant for, e.g. one free month on the monthly subscription. Apple charges what the offer in App Store Connect says, whatever the discount in Billstrato says.
+- At most 10 offer code offers per subscription and one custom code each. One-time-use codes expire after at most 180 days.
+- App Review guideline 3.1.1: inside the iOS app, discounts are only Apple offer codes or promotional offers. Never send iOS users to a web checkout with your own code.
+
+A redemption arrives as `discount.redeemed`. `personal_code: false` on a pool means someone used a code Billstrato did not give to this customer, for example a forwarded one.
+
+## Referrals from store links
+
+A friend shares `https://play.google.com/store/apps/details?id=com.example.app&referrer=code%3DLENA1`. Google Play keeps the `referrer` part through the install, and the app reads it once with the [Play Install Referrer library](https://developer.android.com/google/play/installreferrer/library). Send the raw string, Billstrato finds the code in it:
+
+```kotlin
+val client = InstallReferrerClient.newBuilder(context).build()
+client.startConnection(object : InstallReferrerStateListener {
+    override fun onInstallReferrerSetupFinished(code: Int) {
+        if (code == InstallReferrerClient.InstallReferrerResponse.OK) {
+            val raw = client.installReferrer.installReferrer // "code=LENA1" or "utm_source=..."
+            billstrato.post("/client/referrals/attribute", mapOf("install_referrer" to raw))
+        }
+        client.endConnection()
+    }
+    override fun onInstallReferrerServiceDisconnected() {}
+})
+```
+
+It understands `code=`, `ref=`, `referral=` and `referral_code=`, also encoded once or twice. An organic install answers `attributed: false` and nothing happens. Do it once, after the customer token exists, and remember that you did.
+
+iOS has no install referrer. Use a universal link that opens the app with the code, a code field on the paywall, or, with the customer's consent, the clipboard. Then send `referral_code` to the same route. The reward follows the first real payment, whatever the platform.
+
+## Managing a subscription in the app
+
+Show a "Manage subscription" button and open the link from `POST /client/subscriptions/manage_link` (or `direct_url` from it). On iOS it leads to Apple's subscription settings, on Android to the Play Store page of the product, for web purchases to the Stripe portal, PayPal or a cancel page for Mollie. See [Checkout](/docs/checkout#managing-a-subscription).
+
+## Server notifications
+
+They are what keeps renewals, refunds and cancellations in sync while nobody opens the app.
+
+- **Apple**: copy the webhook URL from the provider page into App Store Connect, App Information, App Store Server Notifications, **Version 2**. Use one URL for Sandbox and the other for Production.
+- **Google**: create a Pub/Sub topic, set it in Play Console under Monetization setup, and add a **push** subscription to the webhook URL.
+
+## What the stores do not allow
+
+| | App Store | Google Play |
+|---|---|---|
+| Cancel for a customer | no, link them to their account | yes |
+| Refund | Apple decides | full refunds |
+| Change plan from a server | no, in the app | no, in the app |
+| Free days | up to 90 per request | yes |
+
+The API answers `422 unsupported` with the reason.
+
+
+---
+
+<!-- https://billstrato.com/docs/webhooks -->
+
+# Webhooks
+
+Whatever a provider says, your server hears it in one shape.
+
+```json
+{
+  "id": "0b7f2c1e-5d0a-4a53-9c3e-2f7f3f1f7a11",
+  "type": "customer.entitlements_changed",
+  "api_version": "2026-11-01",
+  "environment": "production",
+  "project_id": "6e1a4c1d-8f1b-4a0e-a6d2-0f5f2a9a7c11",
+  "created_at": "2026-11-25T12:00:00Z",
+  "data": {
+    "customer": { "id": "c3b5...", "app_user_id": "user_42" },
+    "active": ["pro"],
+    "granted": ["pro"],
+    "revoked": []
+  }
+}
+```
+
+## Verify the signature
+
+The header `Billstrato-Signature` holds a timestamp and one or two signatures. Each is the HMAC-SHA256 of `timestamp + "." + body` with your endpoint's secret. Use the raw body, before any JSON parser touches it.
+
+```ts
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+export function verify(body: string, header: string, secret: string) {
+  const parts = header.split(",").map((p) => p.split("="));
+  const t = Number(parts.find(([k]) => k === "t")?.[1]);
+  if (Math.abs(Date.now() / 1000 - t) > 300) throw new Error("too old");
+  const want = createHmac("sha256", secret).update(t + "." + body).digest();
+  const ok = parts
+    .filter(([k]) => k === "v1")
+    .some(([, v]) => { const got = Buffer.from(v, "hex"); return got.length === want.length && timingSafeEqual(got, want); });
+  if (!ok) throw new Error("bad signature");
+  return JSON.parse(body);
+}
+```
+
+```go
+func Verify(body []byte, header, secret string) error {
+	var t string
+	var sigs []string
+	for _, p := range strings.Split(header, ",") {
+		k, v, _ := strings.Cut(p, "=")
+		if k == "t" { t = v } else if k == "v1" { sigs = append(sigs, v) }
+	}
+	ts, _ := strconv.ParseInt(t, 10, 64)
+	if d := time.Since(time.Unix(ts, 0)); d > 5*time.Minute || d < -5*time.Minute {
+		return errors.New("too old")
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(t + "."))
+	mac.Write(body)
+	want := hex.EncodeToString(mac.Sum(nil))
+	for _, s := range sigs {
+		if hmac.Equal([]byte(want), []byte(s)) { return nil }
+	}
+	return errors.New("bad signature")
+}
+```
+
+## Deliveries
+
+- Answer with any 2xx within 12 seconds. Do slow work later.
+- Anything else is retried after 10 seconds, 1 minute, 10 minutes, 1 hour, 6 hours and 24 hours. Then the delivery is dead and can be replayed.
+- The same event can arrive twice. Remember `id` and ignore repeats.
+- Order is not guaranteed, not even for one customer: deliveries run in parallel (up to 50 at a time per server) and a retry can overtake a newer event. Use the state in the event, or ask `GET /customers/info`. `customer.entitlements_changed` always carries the complete list, so the newest one wins.
+- Redirects are not followed, private networks are not reached.
+- When an endpoint keeps failing, the workspace admins get an e-mail (at most one per endpoint a day) and the console shows a warning on the overview and webhooks pages. Dead deliveries can be replayed from the event inspector.
+
+## Rotate
+
+A rotation signs with both secrets for 24 hours, so you can deploy the new one without losing an event.
+
+## Which events?
+
+| If you want to | Listen to |
+|---|---|
+| Unlock and lock | `customer.entitlements_changed` |
+| Keep your books | `payment.succeeded`, `refund.succeeded`, `chargeback.succeeded` |
+| Win customers back | `subscription.canceled`, `subscription.grace_period_entered` |
+| Ship goods | `order.paid` |
+| Obey the law | `legal.cancellation_received`, `legal.withdrawal_received` |
+
+The full list is in the console when you add an endpoint, and at `GET /events/types`.
+
+
+---
+
+<!-- https://billstrato.com/docs/providers -->
+
+# Providers
+
+You keep your own contract with each provider, and the money goes straight to you. Billstrato holds credentials, never funds.
+
+## Stripe
+
+A restricted key is enough. Give it write access to Checkout Sessions, Customers, Products, Prices, Coupons, Subscriptions, Refunds and Webhook Endpoints, and read access to Invoices, Charges, Disputes and Account. Billstrato registers the webhook and pins the API version.
+
+Apple Pay, Google Pay, Link, Klarna, SEPA, iDEAL, Bancontact, EPS and TWINT are switched on in the Stripe dashboard.
+
+## PayPal
+
+Create a REST app with Subscriptions enabled and paste client id and secret. Every webhook is confirmed with PayPal before it counts. Canceling at PayPal ends a subscription at once, so Billstrato keeps access until the paid period is over.
+
+## Mollie
+
+Paste the API key. Mollie has no catalog, so prices travel with each payment. A subscription starts with a first payment that creates the mandate. SEPA chargebacks can arrive for weeks: they are booked and end access.
+
+Trials at Mollie start with a zero payment, which cards and PayPal support. A canceled Mollie subscription cannot be resumed, the customer checks out again.
+
+## Klarna
+
+For a direct Klarna contract, one-time payments. Orders are captured immediately. For subscriptions, use Klarna through Stripe or Mollie.
+
+## Apple App Store
+
+Needs an In-App Purchase key with its issuer and key id, and the bundle id. Copy the webhook URL into App Store Connect once. With an additional App Store Connect key you can import your products. Creating products and prices stays in App Store Connect, because Apple reviews them.
+
+## Google Play
+
+Needs a service account with access to orders and subscriptions. Prices become base plans in your home region and Google converts the others. Notifications come through Pub/Sub.
+
+Give the service account **View financial data** too: Billstrato then reads each order and books what the customer really paid (an introductory price, the tax) at the time Google charged it, and the exact amount of every full or partial refund. Without it, Billstrato books the recurring list price.
+
+For a stronger webhook, turn on **Enable authentication** on the Pub/Sub push subscription, pick a service account and enter that account's e-mail in the connection. Billstrato then checks Google's signed token on every push, on top of the secret URL.
+
+## What each provider can do
+
+Billstrato asks the same of every provider. Where a provider has no way to do something, the API answers `409 billstrato.provider_cannot` with a sentence that says what to do instead, before anything is sent to the provider. This table is checked against the engine on every build.
+
+| | Stripe | PayPal | Mollie | Klarna | Apple App Store | Google Play |
+|---|---|---|---|---|---|---|
+| Subscriptions | ✓ | ✓ | ✓ | – | ✓ | ✓ |
+| One-time purchases | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Checkout link from Billstrato | ✓ | ✓ | ✓ | ✓ | – | – |
+| Creates products and prices for you | ✓ | ✓ | – | – | – | ✓ |
+| Imports existing products | ✓ | – | – | – | ✓ | ✓ |
+| Discount codes created at the provider | ✓ | – | – | – | – | – |
+| Refunds from Billstrato | ✓ | ✓ | ✓ | ✓ | – | ✓ |
+| Partial refunds | ✓ | ✓ | ✓ | ✓ | – | – |
+| Cancel from Billstrato | ✓ | ✓ | ✓ | – | – | ✓ |
+| Pause | ✓ | ✓ | – | – | – | – |
+| Extend a period | ✓ | – | ✓ | – | ✓ | ✓ |
+| Change the plan of a running subscription | ✓ | ✓ | ✓ | – | – | – |
+| Family Sharing | – | – | – | – | ✓ | – |
+| Sets up its webhook itself | ✓ | ✓ | ✓ | ✓ | – | – |
+
+### The limits in plain words
+
+- **Klarna** sells one-time payments only. A subscription checkout with `provider: "klarna"` is refused; for subscriptions use Klarna through Stripe or Mollie.
+- **App Store**: Apple decides refunds (the customer asks at reportaproblem.apple.com) and the customer cancels or changes plans in their Apple account or in your app. Products and prices are created in App Store Connect, because Apple reviews them; Billstrato imports them. Price increases for existing subscribers are set in App Store Connect, and Apple asks for consent where the law needs it; Billstrato follows the notifications.
+- **Google Play**: the customer pauses and changes plans in the Play Store or in your app with Play Billing. Billstrato can cancel, refund and extend. Price migrations run through Google, which notifies the subscribers and asks for consent for increases.
+- **PayPal** cannot apply a discount code to a subscription and cannot move a renewal date. Grant the entitlement for extra days instead.
+- **Mollie** has no customer portal and no pause. Billstrato's own manage page cancels; a canceled Mollie subscription is not resumed, the customer checks out again. A plan change starts with the next payment.
+- **Stripe** can do everything in the table.
+- **Discount codes** work with every web provider: Stripe gets the code itself, Mollie and Klarna get the reduced amount. In the apps, codes become App Store offer codes or Google Play offers (see Mobile apps).
+
+### Price changes for existing subscribers
+
+A new price never moves running subscriptions by itself. To move them, start a price migration (`POST /catalog/prices/migrate`) with at least 30 days notice:
+
+| | Lower price | Higher price |
+|---|---|---|
+| Stripe, PayPal, Mollie | Switched on the date, charged from the next renewal | The customer must agree (link or your app). Without a yes the subscription ends with the paid period |
+| Google Play | Google switches it | Google asks the customer; Billstrato follows the answer |
+| App Store | Set it in App Store Connect | Set it in App Store Connect; Apple asks for consent where needed |
+
+Every subscription in a migration gets `subscription.price_change_scheduled` with a `consent_url` for increases, and later `…_accepted`, `…_declined` or `…_applied`.
+
+## What happens when a provider is down?
+
+Each price has its own sync state per provider: `synced`, `pending`, `pending_retry`, `failed`, `manual`. One failing provider never blocks another, and temporary problems are retried for several minutes before the state becomes `failed` and you get `catalog.sync_failed`.
+
+## Purchases Billstrato did not start
+
+A Stripe subscription from your old system still sends webhooks. It is stored under a customer named after the provider account, for example `stripe:cus_123`. Map its price in the catalog to give it entitlements.
+
+## Missed webhooks: daily reconciliation
+
+Webhooks get lost: a provider gives up after its retries, your firewall blocked an address, Klarna sends none for refunds at all. Once a day Billstrato asks every connection what happened and runs it through the same path as a webhook. Anything already known changes nothing; anything missed lands, with its usual events.
+
+| Provider | What is read |
+|---|---|
+| Stripe | The event list since the last run. The webhook endpoint also gets new event types. |
+| PayPal | The webhook event list since the last run, and subscriptions that look late. |
+| Mollie | Payments of the last 35 days (SEPA returns and chargebacks come weeks later), and late subscriptions. |
+| Klarna | Open orders and orders paid in the last 60 days, for refunds and finished fraud checks. |
+| App Store | The notification history since the last run, and subscriptions that look late. |
+| Google Play | Voided purchases (refunds, chargebacks, revocations) of the last 30 days, and late subscriptions. |
+
+The Providers page shows when each connection was last reconciled and what it found.
+
+## Renewals that need the customer (3-D Secure)
+
+In the EU, a bank may ask the customer to confirm a renewal (strong customer authentication). Stripe then sends no failure, the renewal just waits. Billstrato sends `subscription.action_required` with `hosted_invoice_url`: send the customer there (e-mail or in your app) to confirm. Three days before a Stripe trial ends you get `subscription.trial_ending`, a good moment for a reminder.
+
+## Refund requests at Apple
+
+When a customer asks Apple for a refund of an in-app purchase, Apple may ask how much was used, within 12 hours. You always get `refund.requested`. If you turn on **Answer Apple's refund questions** in the project settings, Billstrato answers for you: delivered or not, how much of the bought credits are spent, and your refund preference. Apple only accepts the answer if the customer agreed to share it, so turn it on only when your app's terms ask for that consent.
+
+## Currencies without decimals
+
+Billstrato stores amounts in the smallest unit of each currency (ISO 4217): 500 JPY is `500`, 9.99 EUR is `999`, 1,000 ISK is `1000`. Where a provider wants something else, Billstrato converts at the border: Stripe expects ISK and UGX with two zero decimals, PayPal takes HUF and TWD only as whole amounts (a price of 1,234.50 HUF is refused before PayPal sees it).
+
+
+---
+
+<!-- https://billstrato.com/docs/api -->
+
+# API reference
+
+Base URL https://api.billstrato.com/api/v1. Server calls send `Authorization: Bearer sk_…` (a secret key). Apps send `X-Billstrato-Key: pk_…` and, once signed in, `X-Billstrato-Customer: <customer token>`. Writes marked idempotent take an `Idempotency-Key` header. OpenAPI: https://billstrato.com/openapi.json.
+
+## Customers
+
+- `GET /customers/info`: Entitlements, credits, subscriptions, orders and transactions of one customer. Fields: app_user_id (? = optional).
+- `POST /customers/upsert`: Create or update a customer. Fields: app_user_id, email?, display_name?, country?, locale?, attributes? (? = optional).
+- `POST /customers/session`: Create a client token for one customer. Fields: app_user_id, ttl_minutes? (? = optional).
+- `POST /customers/grant` (Idempotency-Key): Give an entitlement for free. Fields: app_user_id, entitlement, days?, note? (? = optional).
+- `POST /customers/revoke`: Revoke manual grants. Fields: app_user_id, entitlement, reason? (? = optional).
+- `POST /customers/credits`: Add or consume credits. Never below zero, each key counts once. Fields: app_user_id, entitlement, delta, idempotency_key_body, note? (? = optional).
+- `POST /customers/alias`: Merge an anonymous customer into an account. Fields: from_app_user_id, to_app_user_id (? = optional).
+- `GET /customers/export`: Everything stored about a customer. Fields: app_user_id (? = optional).
+- `POST /customers/erase`: Remove personal data. Stops renewals at the provider first; 409 active_store_subscription while an App Store subscription renews. Fields: app_user_id, force? (? = optional).
+- `GET /console_customers/list`: Search customers. Fields: max_entries, entry_offset, search? (? = optional).
+- `GET /console_customers/count`: Number of customers.
+
+## Checkout and subscriptions
+
+- `POST /checkout/create` (Idempotency-Key): Start a hosted checkout. Fields: provider, app_user_id, items, success_url, cancel_url, discount_code?, payment_methods?, locale?, metadata? (? = optional).
+- `POST /subscriptions/cancel`: Cancel at period end or now. Fields: subscription_uuid, mode, reason? (? = optional).
+- `POST /subscriptions/resume`: Undo a cancellation or a pause. Fields: subscription_uuid (? = optional).
+- `POST /subscriptions/pause`: Pause collection. Fields: subscription_uuid, resumes_at? (? = optional).
+- `POST /subscriptions/extend`: Give free days. Fields: subscription_uuid, days (? = optional).
+- `POST /subscriptions/change`: Move to another price. Fields: subscription_uuid, price_uuid, proration? (? = optional).
+- `POST /subscriptions/price_change/decide`: Record the customer's answer to a price increase, for example from your app. No means the subscription ends with its paid period. Fields: subscription_uuid, accept (? = optional).
+- `POST /subscriptions/manage_link`: One link where the customer manages or cancels at the provider that bills them: Stripe portal, PayPal, App Store, Google Play, or a hosted page for Mollie. Also returns cancel_url and withdraw_url: personal pages where this customer cancels or withdraws with one click, without typing name or address. Fields: app_user_id, subscription_uuid?, return_url?, expires_in_hours? (? = optional).
+- `POST /refunds/create` (Idempotency-Key): Refund a charge in full or in part. Fields: transaction_uuid, amount_minor?, reason?, revoke_access? (? = optional).
+- `GET /console_commerce/subscriptions`: List subscriptions. Fields: max_entries, entry_offset, status?, provider?, search? (? = optional).
+- `GET /console_commerce/orders`: List orders. Fields: max_entries, entry_offset, status?, provider?, search? (? = optional).
+- `GET /console_commerce/transactions`: List money movements. Fields: max_entries, entry_offset, kind?, provider?, search? (? = optional).
+
+## Catalog
+
+Writes are declarative. Send them on every deploy.
+
+- `POST /catalog/products/upsert` (Idempotency-Key): Create or update a product with prices and entitlements, then mirror it to every provider. Fields: identifier, name, kind, description?, image_url?, tax_category?, entitlements?, prices?, metadata?, existing_owners?, notify?, remove_from_lifetime? (? = optional).
+- `POST /catalog/products/archive`: Stop selling a product. Fields: identifier (? = optional).
+- `GET /catalog/products/owners`: How many subscribers and one-time buyers own a product, before you change what it unlocks. existing_owners on upsert decides: apply_now, at_renewal or keep. Fields: identifier (? = optional).
+- `POST /catalog/prices/migrate` (Idempotency-Key): Move running subscriptions to another price on a date at least 30 days ahead: notify for a lower price, opt_in (the customer must agree) for a higher one. Fields: from_price_uuid, to_price_uuid, effective_at, mode?, note? (? = optional).
+- `GET /catalog/prices/migrations`: Price migrations with counts per state.
+- `POST /catalog/prices/migrations/cancel`: Stop a price migration before its date. Fields: migration_uuid (? = optional).
+- `POST /catalog/entitlements/upsert` (Idempotency-Key): Create or update an entitlement. Fields: identifier, display_name, description?, kind? (? = optional).
+- `POST /catalog/entitlements/delete`: Delete an unused entitlement. Fields: identifier (? = optional).
+- `POST /catalog/offerings/upsert`: Create or update an offering. Fields: identifier, name, packages, is_default?, metadata? (? = optional).
+- `POST /catalog/offerings/delete`: Delete an offering. Fields: identifier (? = optional).
+- `POST /catalog/discounts/upsert`: Create a promotion code. Fields: code, name, discount_type, percent_bps?, amount_minor?, currency?, duration?, duration_months?, product_identifier?, max_redemptions?, expires_at? (? = optional).
+- `POST /catalog/discounts/archive`: Stop a promotion code. Fields: code (? = optional).
+- `POST /catalog/discounts/store_offers/upsert`: Link a promotion code to an App Store or Google Play offer. Fields: code, store, kind, store_product_id, offer_id?, base_plan_id?, reference_name?, custom_code?, active?, low_watermark?, batch_size?, batch_validity_days?, daily_issue_cap?, quarterly_budget? (? = optional).
+- `POST /catalog/discounts/store_offers/remove`: Stop applying a code in one store. Fields: code, store (? = optional).
+- `GET /catalog/discounts/store_offers`: Store offers with the offer code stock. Never the codes themselves.
+- `POST /catalog/discounts/store_offers/request_codes`: Order one-time-use offer codes from App Store Connect now. Fields: code, number_of_codes? (? = optional).
+- `POST /catalog/discounts/store_offers/import_codes`: Add offer codes from the CSV file of App Store Connect. Fields: code, csv, expires_at (? = optional).
+- `POST /catalog/mappings/set`: Link a price to a provider product. Fields: price_uuid, provider, external_product_id, external_price_id? (? = optional).
+- `POST /catalog/sync/retry`: Retry failed syncs.
+- `GET /catalog/import/preview`: Products that exist at a provider. Fields: provider (? = optional).
+- `POST /catalog/import`: Import selected ones. Fields: provider, external_price_ids (? = optional).
+- `GET /console_catalog/products`: Products with prices and sync state. Fields: max_entries, entry_offset, search? (? = optional).
+- `GET /console_catalog/entitlements`: Entitlements.
+- `GET /console_catalog/offerings`: Offerings.
+- `GET /console_catalog/discounts`: Promotion codes.
+
+## Events and endpoints
+
+- `POST /endpoints/upsert`: Create or update an endpoint. The secret is in the first answer only. Fields: url, endpoint_uuid?, description?, event_types?, enabled? (? = optional).
+- `POST /endpoints/rotate`: Rotate the signing secret. Fields: endpoint_uuid (? = optional).
+- `POST /endpoints/delete`: Delete an endpoint. Fields: endpoint_uuid (? = optional).
+- `POST /endpoints/test`: Send a test event and report the answer. Fields: endpoint_uuid (? = optional).
+- `POST /events/replay`: Send an event again. Fields: event_uuid, endpoint_uuid? (? = optional).
+- `POST /events/reprocess`: Process a stored provider webhook again. Fields: inbound_event_uuid (? = optional).
+- `POST /events/simulate`: Play a scenario. Sandbox only. Fields: scenario, app_user_id?, product_identifier?, provider? (? = optional).
+- `GET /events/types`: Every event type and scenario.
+- `GET /console_webhooks/endpoints`: Endpoints.
+- `GET /console_webhooks/events`: Events with their deliveries. Fields: max_entries, entry_offset, event_type?, customer_uuid? (? = optional).
+- `GET /console_webhooks/inbound`: Provider webhooks. Fields: max_entries, entry_offset, provider?, status? (? = optional).
+
+## Project and analytics
+
+- `GET /project/context`: Project, environment and rights of the key.
+- `GET /health/ready`: Readiness without a key: database, Redis, worker heartbeat and queue ages. 200 ok or degraded, 503 when the service cannot do its job. /health is the liveness check.
+- `GET /console_setup/status`: Setup progress.
+- `GET /console_setup/providers`: Connected providers, without credentials.
+- `GET /providers/catalog`: Supported providers and capabilities.
+- `POST /providers/verify`: Check stored credentials. Fields: provider, app_id? (? = optional).
+- `POST /providers/forwarding`: Pass every App Store or Google Play notification on to a second URL, unchanged and still signed (for example RevenueCat while you switch). Empty url stops it. Fields: provider, app_id?, url? (? = optional).
+- `POST /imports/start`: Import customers and purchases. source is revenuecat_csv, revenuecat_api, stripe, app_store, play_store or csv; options takes stripe_match and revenuecat_project_id. Store ids are looked up at Apple, Google and Stripe; only their answer unlocks anything. Webhooks stay quiet unless send_events. See Switching to Billstrato. Fields: source, dry_run?, send_events?, csv?, ids?, options?, api_key? (? = optional).
+- `GET /imports/get`: Progress, counts per outcome and the report of rows that did not go through. Fields: import_id (? = optional).
+- `GET /imports/list`: The last 50 imports.
+- `POST /imports/cancel`: Stop a running import. What is done stays. Fields: import_id (? = optional).
+- `GET /console_analytics/overview`: Recurring and net revenue per currency. Fields: days (? = optional).
+- `GET /console_analytics/series`: Net revenue per day and provider. Fields: days (? = optional).
+- `GET /console_analytics/subscriptions`: Active, trialing, at risk, churned. Fields: days (? = optional).
+- `GET /console_analytics/providers`: Revenue by provider. Fields: days (? = optional).
+- `GET /console_analytics/usage`: Tracked production revenue and fee per month.
+- `GET /analytics/report`: Revenue, MRR (with at risk and in trial apart), churn, trial conversion, cohorts, LTV and refund rate, in the project's reporting currency (ECB rates) and time zone. Fields: days? (? = optional).
+- `GET /analytics/export`: Succeeded transactions of a period for bookkeeping: format csv, or datev for a DATEV Buchungsstapel (EXTF 700) in SKR03 or SKR04 (chart; default from the project settings). Answers { filename, content, encoding, rows }; with encoding latin1-bytes each character is one Windows-1252 byte. Fields: from, to, format, chart? (? = optional).
+- `POST /projects/sandbox/reset`: Delete every sandbox customer, purchase and event. Catalog, keys and connections stay. Needs the project's slug typed as confirm. Fields: confirm (? = optional).
+- `POST /referrals/program`: Configure referral rewards. Fields: enabled, entitlement?, referrer_credits?, referee_credits?, referrer_days?, referee_days?, max_rewards_per_referrer? (? = optional).
+- `POST /referrals/attribute`: Attribute a customer to a code, or to the code in a Google Play install referrer. Fields: app_user_id, referral_code?, install_referrer? (? = optional).
+- `GET /console_legal/requests`: Cancellation and withdrawal declarations. Fields: max_entries, entry_offset, status? (? = optional).
+- `GET /console_legal/referral_program`: The referral program settings of the project.
+- `POST /legal/resolve`: Execute or reject a declaration. Fields: request_uuid, action, note? (? = optional).
+
+## Client API
+
+Publishable key in X-Billstrato-Key, customer token in X-Billstrato-Customer. Works from every origin you allow.
+
+- `GET /client/catalog`: Offerings and prices for the paywall. Fields: platform?, country? (? = optional).
+- `GET /client/customer`: What the customer owns.
+- `POST /client/anonymous`: Create an anonymous customer and a token. Fields: locale?, country? (? = optional).
+- `POST /client/checkout`: Start a hosted checkout for a catalog price. Fields: provider, price_uuid, success_url, cancel_url, quantity?, discount_code?, payment_methods?, locale? (? = optional).
+- `POST /client/receipts/app_store`: Unlock a StoreKit 2 transaction, or every purchase a StoreKit 1 app receipt names (looked up at Apple). Fields: signed_transaction?, app_receipt?, signed_renewal_info? (? = optional).
+- `POST /client/receipts/play_store`: Unlock and finish a Play purchase. Fields: purchase_token, product_id, purchase_kind (? = optional).
+- `POST /client/offers/app_store`: Sign a promotional offer. Fields: product_id, offer_id (? = optional).
+- `POST /client/discounts/resolve`: What the app does with a promotion code on ios, android or web. Fields: code, platform, store_product_id? (? = optional).
+- `POST /client/subscriptions/cancel`: Let the customer cancel at period end. Fields: subscription_uuid (? = optional).
+- `POST /client/subscriptions/manage_link`: The manage link for the signed-in customer, valid for an hour. direct_url opens the provider right away; cancel_url and withdraw_url open the personal cancel and withdraw pages. Fields: subscription_uuid?, return_url? (? = optional).
+- `POST /client/referrals/attribute`: Attribute the signed-in customer to a referral code or the raw Play install referrer. Organic installs answer attributed: false. Fields: referral_code?, install_referrer? (? = optional).
+
+
+---
+
+<!-- https://billstrato.com/docs/sdks -->
+
+# SDKs
+
+Official libraries, open source under the MIT license. They cover every call of the API reference, retry safely, send an idempotency key with every write, and verify webhook signatures for you.
+
+| Language | Install | Where |
+|---|---|---|
+| Go | `go get github.com/billstrato/billstrato-go` | [billstrato-go](https://github.com/billstrato/billstrato-go) |
+| Python | `pip install billstrato` | [billstrato-python](https://github.com/billstrato/billstrato-python) |
+| TypeScript / JavaScript | `npm install @billstrato/sdk` | [billstrato-js](https://github.com/billstrato/billstrato-js) |
+| Dart / Flutter | `flutter pub add billstrato_flutter` | [billstrato-flutter](https://github.com/billstrato/billstrato-flutter) |
+| Dart (servers, CLI) | `dart pub add billstrato` | [billstrato-flutter](https://github.com/billstrato/billstrato-flutter) |
+
+All of them follow the same rules:
+
+- **Secret key on the server, publishable key in apps.** The server libraries refuse a `pk_` key. The key decides sandbox or production.
+- **Ask for entitlements**, never for products or prices: `has_entitlement("pro")`.
+- **Retries are safe.** Rate limits, server errors and dropped connections are retried with backoff, honoring `Retry-After`. Writes keep their idempotency key across retries, so they happen once. Pass your own key (for example your order id) to make a write safe across restarts.
+- **Errors carry the API's code**, like `billstrato.insufficient_credits` or `billstrato.already_subscribed`, plus field errors and the request id for support.
+- **Webhooks**: one call verifies the `Billstrato-Signature` header and returns a typed event.
+
+## Go
+
+```go
+client, err := billstrato.New(os.Getenv("BILLSTRATO_SECRET_KEY"))
+
+info, err := client.Customers.Info(ctx, "user_42")
+if info.HasEntitlement("pro") {
+	// unlock
+}
+
+// Credits: one key per use, never below zero
+_, err = client.Credits.Consume(ctx, "user_42", "coins", 5, "render-8812", "image render")
+if errors.Is(err, billstrato.ErrInsufficientCredits) {
+	// ask the user to top up
+}
+
+// Checkout on the provider's own page
+co, err := client.Checkout.Create(ctx, billstrato.CheckoutParams{
+	AppUserID: "user_42", Items: []billstrato.CheckoutItem{{PriceID: priceID}},
+	SuccessURL: "https://example.com/thanks", CancelURL: "https://example.com/pricing",
+})
+
+// Webhooks
+http.Handle("/billstrato/webhook", billstrato.WebhookHandler(func(ctx context.Context, e *billstrato.Event) error {
+	if e.Type == billstrato.EventEntitlementsChanged {
+		d, _ := e.Decode()
+		return store.SetAccess(ctx, d.Customer.AppUserID, d.Active)
+	}
+	return nil
+}, os.Getenv("BILLSTRATO_WEBHOOK_SECRET")))
+```
+
+Every call takes a `context.Context`. Long lists have `All` iterators: `for c, err := range client.Customers.All(ctx, billstrato.CustomerListParams{})`. Standard library only, Go 1.23 or newer.
+
+## Python
+
+```python
+from billstrato import Billstrato, PaymentRequiredError, INSUFFICIENT_CREDITS, webhooks
+
+client = Billstrato()  # reads BILLSTRATO_SECRET_KEY
+
+if client.customers.info("user_42").has_entitlement("pro"):
+    ...  # unlock
+
+try:
+    client.credits.consume("user_42", "coins", 5, key="render-8812", note="image render")
+except PaymentRequiredError as e:
+    if e.code == INSUFFICIENT_CREDITS:
+        ...  # ask the user to top up
+
+co = client.checkout.create("user_42", [{"price_uuid": price_id}],
+                            success_url="https://example.com/thanks", cancel_url="https://example.com/pricing")
+
+# Webhooks (Flask; FastAPI works the same with await request.body())
+event = webhooks.construct_event(request.get_data(), request.headers.get("Billstrato-Signature"), SECRET)
+if event.type == "customer.entitlements_changed":
+    set_access(event.data.customer.app_user_id, event.data.active)
+```
+
+`AsyncBillstrato` has the same methods for asyncio (`await client.customers.info(...)`, `async for c in client.customers.iter_all()`). Answers are typed dataclasses; exceptions are `NotFoundError`, `ConflictError`, `PaymentRequiredError`, `RateLimitError` and friends, all with `code`. One dependency: httpx. Python 3.9 or newer.
+
+## TypeScript / JavaScript
+
+One package, four entry points: `@billstrato/sdk` for servers (secret key), `@billstrato/sdk/client` for browsers and hybrid apps (publishable key and customer token), `@billstrato/sdk/react`, and `@billstrato/sdk/webhooks`. No dependencies, runs wherever `fetch` runs: Node 18+, Bun, Deno, Cloudflare Workers, Vercel Edge, browsers.
+
+```ts
+import { Billstrato } from "@billstrato/sdk";
+
+const billstrato = new Billstrato(process.env.BILLSTRATO_SECRET_KEY!);
+
+if (await billstrato.customers.hasEntitlement(user.id, "pro")) {
+  // unlock
+}
+
+const checkout = await billstrato.checkout.create({
+  appUserId: user.id,
+  items: [{ price_uuid: priceId }],
+  successUrl: "https://app.example/thanks",
+  cancelUrl: "https://app.example/pricing",
+});
+
+await billstrato.customers.consumeCredits(user.id, "coins", 5, `render-${render.id}`);
+```
+
+The package README on GitHub has the client, React and webhook parts.
+
+In the browser, with a customer token from your server:
+
+```ts
+import { BillstratoClient } from "@billstrato/sdk/client";
+
+const billstrato = new BillstratoClient({
+  publishableKey: "pk_live_...",
+  customerToken: () => fetch("/api/billstrato-token").then((r) => r.text()), // fetched again when it expires
+});
+
+if (await billstrato.hasEntitlement("pro")) showPro();
+await billstrato.startCheckout({ priceId, successUrl: location.origin + "/thanks", cancelUrl: location.href });
+await billstrato.waitForEntitlement("pro"); // on the success page: the webhook may be a moment behind
+await billstrato.manageSubscription(); // Stripe portal, PayPal, App Store, Google Play or Billstrato's page
+```
+
+React: `<Entitlement id="pro" fallback={<Paywall />}>`, `useEntitlement("pro")`, `useCredits("coins")`. Webhooks: `await constructEvent(await req.text(), req.headers.get("billstrato-signature"), secret)` returns a typed event you can `switch` on.
+
+## Dart and Flutter
+
+Two packages. `billstrato` is pure Dart: the app client, a server client for Dart backends, models and webhooks. `billstrato_flutter` adds App Store and Google Play purchases through `in_app_purchase` and re-exports everything.
+
+```dart
+import 'package:billstrato_flutter/billstrato_flutter.dart';
+
+final purchases = await BillstratoPurchases.configure(
+  publishableKey: 'pk_live_...',
+  customerToken: () => myApi.billstratoToken(), // your server: POST /customers/session
+);
+
+// Gate a screen; rebuilds when entitlements change and when the app returns to the foreground
+EntitlementGate(client: purchases.client, entitlement: 'pro', fallback: const PaywallScreen(), child: const ProScreen());
+
+// Paywall and purchase
+final offering = (await purchases.client.getPaywall(platform: purchases.platform)).current!;
+final result = await purchases.purchase(offering.packages.first);
+if (result.outcome == PurchaseOutcome.purchased) showThanks();
+
+await purchases.restore();
+await purchases.manageSubscription(androidPackageName: 'com.example.app');
+```
+
+What the package does for you:
+
+- **StoreKit 2 and Play Billing.** The purchase carries the Billstrato customer id (`appAccountToken` on iOS, `obfuscatedAccountId` on Android). The signed transaction or purchase token goes to Billstrato, and the store transaction is finished only after Billstrato has it, so nothing is lost when the network drops.
+- **Promotion codes.** `resolveDiscount(code, platform:)` returns an `AppleOfferCode` (personal one-time code with its redeem link), an `ApplePromotionalOffer` (signed for you), a `GoogleOffer` (the exact Play offer to buy) or a `CheckoutDiscount` for the web.
+- **Anonymous customers** are remembered with shared_preferences until your server aliases them to an account.
+- **Referrals**: `attributeInstallReferrer(raw)` with the string from `play_install_referrer`.
+
+## Product changes, imports and reports
+
+The same calls exist in every server SDK (Dart servers use `request`):
+
+| Task | Go | Python | TypeScript |
+|---|---|---|---|
+| Who owns a product before you change it | `Catalog.Products.Owners` | `catalog.products.owners` | `catalog.products.owners` |
+| Change entitlements, grandfather owners | `ProductParams{ExistingOwners: OwnersKeep, Notify: true}` | `upsert(..., existing_owners="keep", notify=True)` | `upsert({ ..., existing_owners: "keep", notify: true })` |
+| Move subscribers to a new price (30 days notice, consent for increases) | `Catalog.Prices.Migrate` | `catalog.prices.migrate` | `catalog.prices.migrate` |
+| Record a consent you collected in your app | `Subscriptions.DecidePriceChange` | `subscriptions.decide_price_change` | `subscriptions.decidePriceChange` |
+| Import from RevenueCat, Stripe or the stores (dry run first) | `Imports.Start` / `Get` | `imports.start` / `get` | `imports.start` / `get` |
+| Keep RevenueCat working while you switch | `Providers.SetForwarding` | `providers.set_forwarding` | `providers.setForwarding` |
+| Revenue, MRR, churn, cohorts | `Analytics.Report` | `analytics.report` | `analytics.report` |
+| CSV or DATEV export for your tax advisor | `Analytics.ExportBookings` + `Bytes()` | `analytics.export_bookings` + `export_bytes` | `analytics.exportBookings` + `exportBytes` |
+
+Manage links now also carry `cancel_url` and `withdraw_url`: personal one-click pages for that customer. In apps, `getPriceChange` / `decidePriceChange` (TypeScript client, Dart) show and answer an opt-in price increase from the token in `consent_url`, and `syncAppStoreReceipt` unlocks StoreKit 1 receipts.
+
+## Not in the SDKs, on purpose
+
+Connecting providers, creating and revoking keys, the team, the data processing agreement and Billstrato's own billing happen in the console. Credentials never travel through your code.
+
+
+---
+
+<!-- https://billstrato.com/docs/security -->
+
+# Security
+
+## Credentials
+
+Every provider credential and every webhook secret is sealed with its own AES-256-GCM key. That key is wrapped by a master key that lives only in the process environment. The seal is bound to the project, the environment and the provider, so a row copied elsewhere does not open. Credentials are decrypted in memory for a single call, never logged and never shown again.
+
+Master keys have versions. A new version seals new records while old ones stay readable.
+
+## Keys
+
+| Key | Where | Can |
+|---|---|---|
+| `sk_live_`, `sk_test_` | your server | what its preset allows, in one project and one environment |
+| `pk_live_`, `pk_test_` | browser, app | read the paywall, act for a customer who has a token |
+| customer token `cst_` | browser, app | one customer, five minutes to a day (anonymous customers: 30 days) |
+
+Secret keys are stored as hashes. They cannot create other keys, connect providers or read credentials. Nobody can create a key with more rights than they have. Publishable keys can be limited to your origins.
+
+## Webhooks from providers
+
+| Provider | Proof |
+|---|---|
+| Stripe | signature with timestamp, five minutes |
+| PayPal | confirmed with PayPal's API |
+| App Store | certificate chain to Apple's root, purpose of both certificates, bundle id, environment |
+| Mollie, Klarna, Google Play | the call is only a hint. The truth is fetched with your credentials |
+
+Each event is stored once. A repeat changes nothing.
+
+## Webhooks to you
+
+Signed, https only in production, no redirects. Addresses in private networks are refused after name resolution.
+
+## Accounts
+
+Passwords are hashed with argon2id. Access tokens live 15 minutes, refresh tokens rotate, and reuse of an old one ends the session. A second factor can be required for a whole workspace. Roles range from read-only to full access. Every change is in the audit log.
+
+## Cards
+
+Card numbers never reach Billstrato. Payment pages are hosted by the provider.
+
+## Report a problem
+
+Write to security@billstrato.com. Please give us time to fix it before you publish.
+
+
+---
+
+<!-- https://billstrato.com/docs/compliance -->
+
+# GDPR and German consumer law
+
+This page explains how Billstrato helps. It is not legal advice.
+
+## Roles
+
+You are the controller of your customers' data. Billstrato is your processor under Art. 28 GDPR. The data processing agreement is part of the console for business workspaces. Payment providers are your own partners, not our sub-processors.
+
+## What is stored about your customers
+
+| Data | Purpose | Kept |
+|---|---|---|
+| Your user id, optional e-mail, name, country, language, attributes | identify the customer | until you erase them |
+| Subscriptions, orders, transactions | access, bookkeeping | ten years, without personal data after erasure |
+| Raw provider webhooks | diagnosis | 30 days, gone at once on erasure |
+| Normalized events | delivery, history | personal content removed on erasure |
+| Legal declarations | proof for both sides | as long as you need the proof |
+
+Send as little as you can. Only the user id is required.
+
+## Rights of your customers
+
+- **Access and portability** (Art. 15, 20): `GET /customers/export`
+- **Erasure** (Art. 17): `POST /customers/erase`. Personal data is removed, aliases and provider ids are deleted, sessions end. Bookings stay without a person, because tax law asks for them. Renewals are stopped at the provider first (Stripe, PayPal, Mollie, Google Play), so the person never pays again; the response lists them as `renewals_stopped`. Only the customer can cancel an App Store subscription, so the erasure answers `409 active_store_subscription` while one renews. Ask them to cancel in their Apple account, or send `force: true` (the console asks first): the subscription keeps renewing at Apple and is listed as `still_renewing`. In production, a provider that cannot be reached also stops the erasure (`409 active_subscription`) unless forced.
+- **Rectification** (Art. 16): `POST /customers/upsert`
+
+Every call is in the audit log.
+
+## Cancellation button, § 312k BGB
+
+If consumers can conclude paid continuing contracts on your website, they must be able to cancel there through a permanently available button, without login. Billstrato hosts the page:
+
+```
+https://billstrato.com/p/<publishable key>/cancel
+```
+
+Label the link **Verträge hier kündigen**. The page asks only for what the law allows, confirms immediately on screen, sends a confirmation with date and time by e-mail, and lets the customer save it.
+
+## Withdrawal button, § 356a BGB
+
+Since 19 June 2026, distance contracts concluded online need an electronic withdrawal function. Billstrato hosts it at
+
+```
+https://billstrato.com/p/<publishable key>/withdraw
+```
+
+Label the link **Vertrag widerrufen**.
+
+## Personal links: one click, nothing to type
+
+The pages above are for everybody and must stay reachable without login. For customers you already know, hand out personal links as well, for example in your app's settings or in the renewal e-mail. Ask your server for them:
+
+```bash
+curl https://api.billstrato.com/api/v1/subscriptions/manage_link \
+  -H "Authorization: Bearer sk_live_..." \
+  -d '{"app_user_id": "user_42", "expires_in_hours": 720}'
+```
+
+The answer carries three links made for this one customer:
+
+| Field | Opens |
+|---|---|
+| `url` | Their subscriptions, or straight the provider's portal (Stripe, PayPal, App Store, Google Play) |
+| `cancel_url` | Their running subscriptions with one **Jetzt kündigen** button |
+| `withdraw_url` | Their purchases of the last weeks with one **Widerruf bestätigen** button |
+
+Name and address come from the customer record, so the customer only picks the contract and clicks. The confirmation in text form goes to the stored address; only when you have none, the page asks for one.
+
+- **Cancellations** at Stripe, PayPal and Mollie are carried out at once, at the end of the period, and the declaration is marked executed. Elsewhere it waits for you under **Compliance**.
+- **Withdrawals** are recorded for you with the order or subscription attached. Billstrato never refunds on its own: you decide and refund in the console.
+- **App Store and Google Play** sell their subscriptions themselves. The pages send customers there instead of recording a declaration with you.
+- The links are signed and expire (1 to 720 hours, 24 by default; links from apps 1 hour). A link never shows another customer's contracts, and a link made for one subscription covers only that one.
+
+The apps use the same through `POST /client/subscriptions/manage_link` with the customer token.
+
+## What you get
+
+A declaration appears under **Compliance** and as `legal.cancellation_received` or `legal.withdrawal_received`. From the anonymous pages, a declaration is linked to a subscription when the e-mail belongs to exactly one active subscription, and one click executes it. The anonymous pages never reveal whether an address is known. From a personal link, the customer and the contract are always known.
+
+Put your company, address and policies into the project settings so they appear on the pages.
+
+## Taxes
+
+Billstrato records what providers report. It is not a merchant of record and does not calculate or remit VAT. Use Stripe Tax, the stores' own handling, or your tax adviser.
+
+
+---
+
+<!-- https://billstrato.com/docs/bookkeeping -->
+
+# Bookkeeping, invoices and e-invoices
+
+Who issues which invoice, what Germany's e-invoice rules mean for you, and what to sync into DATEV or Lexware. This page explains rules; it is not tax advice. Have your tax advisor confirm the setup once.
+
+## Who issues which invoice
+
+| Document | Issued by | E-invoice |
+|---|---|---|
+| Billstrato's platform fee (1 %) to you | Billstrato (OrivenTech UG), monthly, through Billstrato's Stripe account | Yes: EN 16931 XML, see below |
+| Your sale to a buyer paying by card, SEPA, PayPal, Klarna | You, through your provider (Stripe receipts or invoices, Mollie, PayPal, Klarna) | Your provider's job, see "Your buyers' invoices" |
+| An App Store or Google Play purchase | Apple or Google sell to the buyer in their own name; you receive their payout and financial report | Not your invoice |
+
+Billstrato never issues invoices in your name. It is not a merchant of record: your buyers buy from you, and money never passes through Billstrato.
+
+## E-invoices in Germany in one minute
+
+- **Receiving**: since 1 January 2025 every German business must be able to receive e-invoices from other German businesses.
+- **Issuing**: required for invoices between two German businesses from 1 January 2027 if your total turnover in 2026 was above 800,000 €, and from 1 January 2028 for everyone. Until then a PDF is still allowed.
+- **Not affected**: invoices to consumers (B2C), small invoices up to 250 €, invoices to businesses abroad, and invoices from small businesses under § 19 UStG.
+- **Formats**: anything that follows the European standard **EN 16931**, mainly **XRechnung** (pure XML) and **ZUGFeRD 2.x / Factur-X** (a PDF with the XML inside, every profile except MINIMUM and BASIC-WL). A plain PDF is not an e-invoice, and neither is a link to one.
+- **What counts**: the structured XML. If a PDF copy says something different, the XML wins (BMF letters of 15 October 2024 and 15 October 2025).
+
+## Billstrato's fee invoices to you
+
+Every monthly fee invoice comes in two parts with identical content:
+
+1. **Stripe's PDF**, the readable copy, sent by Stripe when the invoice is issued.
+2. **The e-invoice**: an **EN 16931 CII XML** file, the same XML a ZUGFeRD/Factur-X invoice carries in its EN16931 profile. It is e-mailed to your billing address as an attachment right after the invoice is issued, and you can download it any time in the console under **Billing → Invoices → E-invoice (XML)**.
+
+Import the XML into your bookkeeping (Lexware Office, DATEV Unternehmen online, sevDesk and most others read EN 16931 XML). It contains the invoice number, date, service period, Billstrato's and your VAT ids, the net amount, the VAT (19 % for German businesses; 0 % with "Steuerschuldnerschaft des Leistungsempfängers" for EU businesses with a VAT id), the total and the payment method (SEPA direct debit or card).
+
+Businesses outside the EU get the PDF only: the service is not taxable in Germany and no e-invoice is required.
+
+Billstrato keeps an unchanged copy of every invoice, PDF and XML, for ten years (GoBD).
+
+## Your buyers' invoices
+
+- **Buyers are consumers** (most apps): no e-invoice needed, ever. A receipt from your provider is enough.
+- **Buyers are German businesses**: from 2027/2028 your invoices to them must be e-invoices.
+  - **Stripe**: Stripe's own invoices and receipts are PDFs, not EN 16931 e-invoices. Use a Stripe Billing partner app that produces XRechnung or ZUGFeRD from your Stripe invoices, or your own invoicing tool.
+  - **Mollie, PayPal, Klarna**: they send payment receipts, not tax invoices. Issue the invoice yourself (Lexware Office, sevDesk and similar create XRechnung and ZUGFeRD).
+  - **App Store, Google Play**: Apple and Google invoice the buyer; you have nothing to issue.
+- Billstrato gives you what an invoicing tool needs: the buyer's billing address and VAT id (if you collect them at checkout), the order, the amounts and the provider's receipt links, in webhooks and through the API.
+
+## What to sync into your bookkeeping
+
+**Recommended: one export a month, no live sync.** Download the DATEV export (SKR03 or SKR04, see [Checkout → Bookkeeping exports](/docs/checkout)) and give it to your tax advisor, or import it yourself. It contains every payment, refund and provider fee of the month, booked against the provider's clearing account.
+
+Why not push every sale into your bookkeeping automatically?
+
+- **Duplicates**: your bank feed and Lexware's PayPal connection already show the money. A second automatic source books the same euro twice unless both are matched carefully.
+- **Payouts are not sales**: Stripe, PayPal and Mollie pay out net of their fees and in batches; Apple and Google pay monthly in arrears. Bookkeeping needs the sales, the fees and the payout, and an export keeps the three apart.
+- **GoBD**: entries must be complete, correct and unchangeable. A monthly export you check once is easier to defend than a stream of automatic vouchers nobody looked at.
+
+### Lexware Office
+
+- **PayPal**: Lexware Office connects PayPal itself and suggests matches for each payment (euro accounts only).
+- **Stripe**: no built-in connection; Lexware lists partner apps (for example MiracleSync and Envoix) that import Stripe payouts and invoices.
+- **Billstrato's fee invoices**: Lexware Office reads the e-invoice XML. Upload it as a receipt (Beleg), or forward Billstrato's e-mail to your Lexware receipt address, and match it to the SEPA debit in your bank feed.
+- **Your sales**: import the monthly export into your bookkeeping or hand it to your tax advisor; let Lexware's bank and PayPal connections bring in the payouts and match them.
+
+## For your tax advisor
+
+- Billstrato's fee is a B2B service from Germany (§ 3a Abs. 2 UStG): 19 % VAT for German customers, reverse charge (§ 13b UStG) for EU businesses with a VAT id, not taxable in Germany for businesses outside the EU.
+- The fee is 1 % of tracked production revenue without VAT, invoiced monthly in euro; amounts in other currencies are converted at the ECB reference rate of the payment day.
+- E-invoice format: UN/CEFACT CII D16B, specification identifier `urn:cen.eu:en16931:2017`, validated against the CEN EN 16931 rules.
+
+
+---
+
+<!-- https://billstrato.com/docs/enterprise -->
+
+# Enterprise
+
+Single sign-on, directory sync and an audit stream for workspaces with an enterprise contract. Billstrato switches them on for your workspace; then your workspace admins set everything up under **Workspace → Enterprise** in the console. Ask us at support@oriven.tech.
+
+| Feature | What it does | Who sets it up |
+|---|---|---|
+| Single sign-on (OIDC or SAML 2.0) | Your people sign in with Okta, Microsoft Entra ID, Google Workspace or any OIDC/SAML provider | A workspace admin |
+| Verified domains | Proves you own `example.com`, so only your provider can claim addresses there | A workspace admin, with one DNS record |
+| Enforce SSO | Password sign-in stops for everybody in the workspace | A workspace admin |
+| SCIM 2.0 | Your directory creates, updates and removes members automatically | A workspace admin, with a token from the console |
+| SIEM stream | Every audit event of the workspace goes to your SIEM as a signed HTTPS request | A workspace admin |
+| Security policy | Require two-factor authentication, password rules, password reset on or off | A workspace admin |
+
+The API base below is `https://api.billstrato.com`. In the console every URL has a copy button.
+
+## Single sign-on
+
+### 1. Verify your domain
+
+Add the domain on the Enterprise page. Billstrato shows a TXT record:
+
+```
+_billstrato-challenge.example.com.  TXT  "billstrato-domain-verification=3f9c…"
+```
+
+Publish it at your DNS provider, wait a minute, press **Verify**. Only verified domains can be attached to a provider. You can remove the record after verification; Billstrato does not check it again.
+
+Why: without proof, any workspace could claim `example.com` and receive your employees' sign-ins.
+
+### 2. Create the application at your identity provider
+
+**OIDC** (recommended for Okta, Entra ID and Google Workspace)
+
+| Setting at the provider | Value |
+|---|---|
+| Application type | Web, authorization code with PKCE |
+| Redirect URI | `https://api.billstrato.com/api/v1/auth/callback/org/<provider id>` |
+| Scopes | `openid email profile` |
+
+Then enter the issuer URL, client id and client secret in the console. The secret is encrypted at rest and never shown again.
+
+- **Okta:** Applications → Create App Integration → OIDC, Web Application. Issuer: `https://<your-org>.okta.com`.
+- **Microsoft Entra ID:** App registrations → New registration, platform Web. Issuer: `https://login.microsoftonline.com/<tenant id>/v2.0`. Create a client secret under Certificates & secrets.
+- **Google Workspace:** Google Cloud Console → APIs & Services → Credentials → OAuth client ID (Web). Issuer: `https://accounts.google.com`. Restrict sign-in to your domain in the OAuth consent screen (Internal).
+
+**SAML 2.0**
+
+| Setting at the provider | Value |
+|---|---|
+| ACS (reply) URL | `https://api.billstrato.com/api/v1/auth/saml/<provider id>/acs` |
+| Entity ID / audience | `https://api.billstrato.com/api/v1/auth/saml/<provider id>/metadata` |
+| Name ID | E-mail address |
+| Single logout URL | `https://api.billstrato.com/api/v1/auth/saml/<provider id>/slo` |
+
+Enter the IdP entity ID, SSO URL and signing certificate (PEM) in the console, or the metadata URL.
+
+### 3. Test, then enforce
+
+Use **Test sign-in** on the Enterprise page in a private window. When it works, switch on **Require single sign-on**. From then on:
+
+- password and Google/Apple sign-in are refused for members of the workspace (`sso_required`),
+- new people from a verified domain can be created on their first sign-in if you allow it (just-in-time, with the default role you choose),
+- Billstrato staff can exempt single emergency accounts ("break glass") on request, so a broken provider does not lock you out.
+
+On the sign-in page, people choose **Sign in with SSO** and enter their work e-mail. The answer never reveals whether a company uses Billstrato.
+
+## SCIM provisioning
+
+| | |
+|---|---|
+| Base URL | `https://api.billstrato.com/scim/v2` |
+| Authentication | `Authorization: Bearer <token>` |
+| Resources | `Users`, `Groups` |
+
+Create the token on the Enterprise page. It is shown once; Billstrato stores only a hash. **Rotate** creates a new token and ends the old ones; **Revoke** ends all of them.
+
+- Deactivating a user in your directory (`active: false` or `DELETE`) blocks the member and ends all their sessions at once.
+- Map directory groups to Billstrato roles (for example `Billing-Admins` → Admin). The admin role of the platform can never be assigned.
+- Requests are rate limited per IP and per token (120 per minute).
+
+Okta: Applications → your app → Provisioning → SCIM 2.0, "HTTP Header" authentication. Entra ID: Enterprise applications → your app → Provisioning → Automatic, Tenant URL = base URL above.
+
+## SIEM stream
+
+Enter an `https://` URL and a secret. Every audit event of your workspace (sign-ins, role changes, key creation, refunds, exports, deletions) is posted as JSON:
+
+```json
+{
+  "actor_id": "7c1e…", "actor_type": "user", "actor_email": "ada@example.com", "actor_ip": "203.0.113.7",
+  "action": "team.role", "action_category": "tenant",
+  "resource_type": "member", "resource_id": "9a2b…",
+  "tenant_id": "4f0d…", "request_id": "…",
+  "result": "success",
+  "metadata": { … }
+}
+```
+
+Each request carries `X-Webhook-Signature: sha256=<hex>`, the HMAC-SHA256 of the raw body with your secret. Compare it in constant time before you trust the body:
+
+```ts
+import { createHmac, timingSafeEqual } from "node:crypto";
+const expected = "sha256=" + createHmac("sha256", secret).update(rawBody).digest("hex");
+const ok = timingSafeEqual(Buffer.from(expected), Buffer.from(req.headers["x-webhook-signature"] ?? ""));
+```
+
+Delivery is best effort with a five second timeout and no retries; use the CSV export of the audit log for a complete record. URLs must be public `https://` addresses: private networks are refused.
+
+## Security policy
+
+| Setting | Effect |
+|---|---|
+| Require two-factor authentication | Every member sets up an authenticator at the next sign-in |
+| Require single sign-on | See above |
+| Allow password reset | Off: members cannot reset their password by e-mail |
+| Password rules | Minimum length and character classes for members who still use passwords |
+
+Sessions last 15 minutes per access token and 30 days per device; removing a member or deactivating them over SCIM ends their sessions at once.
+
+## Data
+
+Single sign-on and SCIM process the name, e-mail address and group memberships your directory sends, for the purpose of signing in and managing access (Art. 6 (1) b GDPR, our contract with you). The identity provider is your processor or your own system, not ours.
