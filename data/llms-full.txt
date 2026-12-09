@@ -15,6 +15,8 @@ How to integrate (for agents): read https://billstrato.com/docs/agents.md first.
 
 From nothing to a working paywall check in ten minutes. You do not need a payment provider for it.
 
+Billstrato is for businesses only ([terms](/terms), § 1): signing up, by e-mail or with Google or Apple, opens a workspace for your company or your freelance business, never a private account. A VAT ID is optional; you add it with your billing details before you go live.
+
 ## 1. Create a project
 
 A project is one app or shop. It has a **sandbox** and a **production** side that never mix: customers, keys, providers and webhooks exist once per side.
@@ -224,6 +226,23 @@ A customer is identified by your own user id (`app_user_id`). Anonymous customer
 
 What a customer may use. Two kinds: **feature** (on or off, with an optional end) and **credits** (a balance that goes up and down; each booking has an idempotency key and counts once, never below zero). Check entitlements, not products: "may they use Pro?", not "did they buy the €9.99 monthly plan?". Then prices can change without changing code.
 
+### Access without payment
+
+A workspace admin (console) or your server (secret key) decides what a customer may use, independent of any payment. Four tools, all listed per customer by `GET /customers/grants`:
+
+- **Grant** (`POST /customers/grant`): one feature, from `starts_at` (default now, may lie in the future) until `expires_at`, for `days`, or until revoked. Change the end or revoke one grant with `/customers/grants/update` and `/customers/grants/revoke`. Status: `scheduled`, `active`, `expired` or `revoked`.
+- **Comp** (`POST /customers/comps/create`): a catalog product for free. Its features become one group of grants, its credits are refilled each period like a subscription (same amount, reset or accumulate). The period is the billing interval of the price you name, else one month. No money moves: no provider subscription, no transaction, no fee, no MRR. Revoking a comp ends all its features at once; credits already booked stay.
+- **Credit grant** (`POST /customers/credit_grants/create`): credits once or every day, week, month or year, until `ends_at` or revoked. Mode `add` books the amount each period; mode `top_up` raises the balance to the amount and never lowers it.
+- **Expiring credits**: `POST /customers/credits` with `expires_at`, or a credit grant with `expires_after` (`period`, or a length like `30d`, `2w`, `3m`, `1y`) or `expires_at`. What is unspent by then lapses.
+
+The rules:
+
+- **No double refill.** While the customer has an active or trialing subscription that refills the same credit balance, a comp skips that balance for that period; the paid plan's refill applies. Features simply add up.
+- **Catch-up after downtime.** Bookings are made by a worker every minute, each period once. If it was down, a credit grant in mode `add` books every missed period (at most the latest 31), `top_up` and comps only the current one. A start in the past books the current period, not the ones before the grant existed. A booking whose lapse time has already passed is not made.
+- **Earliest expiry first.** Spending takes the credits that lapse first, credits without expiry last. Lapsed credits are booked as `expired` before a balance is checked, so they cannot be spent, and a lapse never takes a balance below zero.
+- **Periods in UTC.** Periods count from `starts_at` in UTC. A period that starts on the 31st ends on the last day of a shorter month (28 or 29 February, 30 April).
+- Merging an anonymous customer moves its comps and credit grants; erasing a customer revokes them.
+
 ## Products
 
 A product unlocks entitlements. Kinds: `subscription` (renews until canceled), `non_consumable` (bought once, owned forever), `consumable` (adds credits, can be bought again), `physical` (shipped, the checkout asks for an address). Prices belong to a product and never change in place: a new amount is a new price, so running subscriptions keep theirs. An **offering** is the set of prices a paywall shows; change it any day without an app release.
@@ -284,8 +303,9 @@ Retries after: 10 s, 1 min, 10 min, 1 h, 6 h, 24 h.
 | `checkout.processing` | Paid with a delayed method | customer, checkout {id, provider, status, total_minor, currency, metadata} |  |
 | `credits.consumed` | Credits were spent | customer, entitlement, delta, balance, reason |  |
 | `credits.deducted` | Credits were taken back | customer, entitlement, delta, balance, reason |  |
-| `credits.granted` | Credits were added | customer, entitlement, delta, balance, reason |  |
-| `customer.entitlements_changed` | What the customer may use changed. Listen to this if you listen to only one event. | customer, active[], granted[], revoked[] | The one event to listen to: the full list of what the customer may use now. |
+| `credits.expired` | Credits that were given with an expiry lapsed unspent | customer, entitlement, delta (negative), balance, reason (expired), lot_id (the booking that lapsed) | Credits given with an expiry lapsed unspent. Never below zero; spending always takes the credits that lapse first. |
+| `credits.granted` | Credits were added | customer, entitlement, delta, balance, reason; expires_at when the booking lapses; grant_id (the comp or credit grant) when reason is grant |  |
+| `customer.entitlements_changed` | What the customer may use changed. Listen to this if you listen to only one event. | customer, active[], granted[], revoked[] | The one event to listen to: the full list of what the customer may use now. Also sent within a minute when a scheduled grant or comp starts or one ends by time. |
 | `customer.erased` | Personal data was erased | customer {id} | Delete your own copy of the person's data too. |
 | `customer.merged` | An anonymous customer was merged | from (anonymous customer), customer (the account it was merged into) |  |
 | `customer.product_changed` | This customer's access changes because a product changed (when you asked to tell them) | customer, product, policy (apply_now, at_renewal, keep), granted[], revoked[] |  |
@@ -317,6 +337,8 @@ Retries after: 10 s, 1 min, 10 min, 1 h, 6 h, 24 h.
 | `subscription.activated` | The first paid period began | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
 | `subscription.billing_recovered` | The payment problem is solved | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
 | `subscription.canceled` | Auto-renew is off, access continues until the period ends | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
+| `subscription.change_canceled` | The plan change scheduled for the end of the period was dropped; the subscription renews as it is | customer, subscription {…, price_id, pending_price_id, pending_external_product_id, pending_change_at} | change_scheduled: a plan change waits for the end of the period (POST /subscriptions/change with effective period_end, the manage link's plan page, or a store downgrade). change_canceled: it was dropped. When it happens, subscription.product_changed follows. |
+| `subscription.change_scheduled` | A plan change waits for the end of the period (pending_price_id, pending_change_at) | customer, subscription {…, price_id, pending_price_id, pending_external_product_id, pending_change_at} | change_scheduled: a plan change waits for the end of the period (POST /subscriptions/change with effective period_end, the manage link's plan page, or a store downgrade). change_canceled: it was dropped. When it happens, subscription.product_changed follows. |
 | `subscription.duplicate` | A second renewing subscription for the same access, usually from another store. Refund or cancel one | customer, subscription (the new one), existing (the one already renewing), hint | A store accepted a second paid subscription for the same access. Billstrato cannot stop store purchases; refund or cancel one. |
 | `subscription.expired` | Ended | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
 | `subscription.extended` | The period was extended for free | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
@@ -617,21 +639,31 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 | `billstrato.attributes_too_large` | 400 | attributes are limited to 16 KB | Keep customer attributes under 16 KB. |
 | `billstrato.billing_details_required` | 409 | Enter the billing address first. It goes on every invoice. | Enter the billing address on the Billing page first. |
 | `billstrato.billing_not_configured` | 404, 409 | Billing is not set up on this server | This server has no Billstrato billing keys; nothing to do in the sandbox. |
-| `billstrato.billing_past_due` | 402 | The last Billstrato invoice could not be charged. Update the payment method on the Billing page to change production. Your customers are not affected. | Update the payment method on the Billing page; production changes are blocked until the invoice is paid. |
+| `billstrato.billing_past_due` | 402 | The last Billstrato invoice is not paid. Update the payment method or pay the invoice on the Billing page to change production. Your customers are not affected. | Update the payment method or pay the overdue invoice on the Billing page; production changes are blocked until it is paid. |
+| `billstrato.billing_payment_method_missing` | 402 | Billstrato fees are waiting because no payment method is on file. Add one on the Billing page to change production. Your customers are not affected. | Billstrato fees are waiting because no payment method is on file. Add one on the Billing page; production changes are blocked until then. |
 | `billstrato.billing_provider_error` | 502 | Saved, but Stripe did not take the change: … | Stripe refused the change; read the message and try again. |
-| `billstrato.billing_required` | 402 | Add a payment method for the Billstrato fee on the Billing page before you go live. The sandbox stays free. | Add a payment method on the Billing page before going live. The sandbox stays free. |
+| `billstrato.billing_required` | 402 | Add a payment method for the Billstrato fee on the Billing page before you go live. The sandbox stays free. | Add a payment method on the Billing page before going live. The sandbox stays free, and so does a workspace on a free plan (0 %) that owes nothing. |
 | `billstrato.brand_asset_not_found` | 404 | brand asset not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.cancel_at_provider` | 409 | Cancel this subscription at … | This subscription can only be canceled at the provider named in the message (App Store, Google Play). Send the customer there with the manage link. |
+| `billstrato.change_at_provider` | 409 | Change this plan at … | This subscription's plan is changed at its provider (PayPal, App Store, Google Play), not from the manage link. Send the customer there. |
+| `billstrato.change_not_offered` | 409 | This plan cannot be chosen here | The manage link only offers cheaper plans of the same family, from the end of the period. Upgrades go through the app or a checkout. |
+| `billstrato.change_scheduled` | 409 | A plan change is scheduled for the end of the period. Drop it first (change to the current price), then try again | A plan change waits for the end of the period, and pausing or giving free days would move that period. Drop the change first (POST /subscriptions/change with the current price and effective period_end), then pause or extend. |
+| `billstrato.checkout_in_progress` | 409 | Another checkout for this customer is being created. Try again in a moment. | Another checkout for the same customer took longer than 30 seconds to open. Retry; an identical request then gets the open checkout back. |
 | `billstrato.closure_pending` | 409 | A closure is already scheduled. Cancel it first to start again | Cancel the scheduled workspace closure before requesting a new one. |
+| `billstrato.comp_not_found` | 404 | comp not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.comp_revoked` | 409 | The comp was revoked. Create a new one. | The comp was revoked and cannot be changed. Create a new comp. |
 | `billstrato.confirm_mismatch` | 409 | Type the project's slug … to reset its sandbox | Type the exact slug the message shows. |
 | `billstrato.connection_not_found` | 404 | connection not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.consent_required` | 409 | A higher price needs the customer's consent: use mode opt_in | Price increases need mode opt_in. |
 | `billstrato.credential_missing` | 400 | … is required | Add the provider credential the message names. |
 | `billstrato.credentials_rejected` | 422 |  | The provider refused the credentials: check key, mode (test or live) and permissions. |
+| `billstrato.credit_grant_not_found` | 404 | credit grant not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.credit_grant_revoked` | 409 | The credit grant was revoked. Create a new one. | The credit grant was revoked and cannot be changed. Create a new credit grant. |
 | `billstrato.csv_required` | 400 | Paste or upload the CSV file | Send the CSV content. |
 | `billstrato.customer_not_found` | 404 | customer not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
-| `billstrato.discount_already_used` | 409 | This customer already redeemed this offer | Each customer redeems an offer once. |
+| `billstrato.discount_already_used` | 409 | This customer has already used this code | The customer has used this code as often as max_per_customer allows (open checkouts count until they expire), or already redeemed this store offer. Check out without the code. |
 | `billstrato.discount_currency` | 409 | This code is for … | Use the code with the currency it was made for. |
+| `billstrato.discount_first_purchase_only` | 409 | This code is for a first purchase only | The code is for customers who never paid in this project. Check out without the code. |
 | `billstrato.discount_not_applicable` | 409 | This code does not apply to these items | The code is limited to other products. |
 | `billstrato.discount_not_available_on_platform` | 409 | This code has no App Store offer. Apple only accepts its own offer codes in apps, so the merchant has to set one up. | Set the code up as an App Store or Google Play offer before using it in the app. |
 | `billstrato.discount_not_found` | 404 | discount not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
@@ -648,6 +680,9 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 | `billstrato.entitlement_not_found` | 400, 404 | Entitlement … does not exist | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.entitlement_required` | 400 | Choose the entitlement the reward grants | Choose the entitlement the reward grants. |
 | `billstrato.event_not_found` | 404 | event not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.grant_not_editable` | 409 | This grant belongs to a comp (…). Change or revoke the comp. | Only manual and referral grants are changed one by one. Change or revoke the comp, subscription or order the grant comes from. |
+| `billstrato.grant_not_found` | 404 | grant not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.grant_revoked` | 409 | The grant was revoked. Create a new one. | The grant was revoked and cannot be changed. Create a new grant. |
 | `billstrato.icon_not_square` | 400 | The icon should be about square, it is shown in a circle or a square | Upload a square icon. |
 | `billstrato.idempotency_key_reused` | 422 | This key was used for a different booking | Use a new Idempotency-Key for a different request; reuse a key only to retry the same request. |
 | `billstrato.idempotency_key_too_long` | 400 | Idempotency-Key is limited to 255 characters | Keep Idempotency-Key under 255 characters. |
@@ -669,13 +704,15 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 | `billstrato.invalid_csv` | 400 | The CSV has no header row | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_currency` | 400 | Currency must be a three letter code | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_customer_token` | 401 | The customer token is missing, expired or belongs elsewhere | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_days_until_due` | 400 | days_until_due is between 1 and 90 | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_discount` | 400 | percent_bps is required, 2000 means 20 percent | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_domain` | 400 | Enter a domain like example.com | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_email` | 400 | The e-mail address is not valid | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_environment` | 400 | environment is sandbox or production | Fix the field the message names and send again. Do not retry unchanged. |
-| `billstrato.invalid_event` | 400 | The event is not JSON | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_event` | 400 | The event is not a Stripe event | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_existing_owners` | 400 | existing_owners is apply_now, at_renewal or keep | Fix the field the message names and send again. Do not retry unchanged. |
-| `billstrato.invalid_expiry` | 400 | expires_at is the expiration date of the codes and must lie in the future | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_expiry` | 400 | A one-time grant has no period: use a length like 30d or expires_at | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_fee` | 400 | fee_bps is between 0 and 10000 | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_field` | 400 |  | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_identifier` | 400 | Identifiers use lower case letters, digits, dot, dash and underscore | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_image` | 400 | The file must be sent as base64 | Fix the field the message names and send again. Do not retry unchanged. |
@@ -684,13 +721,15 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 | `billstrato.invalid_items` | 400 | A checkout has 1 to 100 items | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_kind` | 400 | kind is logo or icon | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_manage_link` | 401 | This link is invalid or expired. Ask for a new one in the app. | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_minimum` | 400 | min_invoice_minor is between 0 and 100000000 | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_mode` | 400 | mode is add or top_up | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_month` | 400 | Use YYYY-MM | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_offer_codes` | 400 | … | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_options` | 400 | options must be an object | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_origin` | 400 | Origins look like https://example.com | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_payload` | 400 | The webhook body is not JSON | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_payment_method` | 400 | Unknown payment method | Fix the field the message names and send again. Do not retry unchanged. |
-| `billstrato.invalid_period` | 400 | from and to are days (YYYY-MM-DD), at most one year apart | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_period` | 400 | starts_at is too far in the future | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_preset` | 400 | Unknown key preset | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_price` | 400 | The price is not recurring | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_publishable_key` | 401 | The publishable key is missing or was revoked | Fix the field the message names and send again. Do not retry unchanged. |
@@ -728,11 +767,11 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 | `billstrato.no_product` | 409 | Create a … with a price first | Create the product kind the message names, with a price, then play the scenario. |
 | `billstrato.no_provider` | 409 | Connect a provider that can sell this first | Connect a provider that can sell this kind of product in this environment. |
 | `billstrato.no_provider_account` | 409 | Stripe does not know this customer yet | The customer has not bought through Stripe yet, so there is no portal. |
-| `billstrato.not_a_credit_balance` | 400 | … is not a credit balance | Use an entitlement of kind credits. |
+| `billstrato.not_a_credit_balance` | 400 | … is not a credit balance. Grant it with /customers/grant. | Use an entitlement of kind credits. |
 | `billstrato.not_anonymous` | 409 | Only anonymous customers can be merged into another account | Only anonymous customers can be merged into an account. |
 | `billstrato.not_refundable` | 409 | Only successful charges can be refunded | Only successful charges can be refunded. |
 | `billstrato.nothing_to_decide` | 409 | This price change needs no answer | This price change needs no answer. |
-| `billstrato.notice_too_short` | 400 | Give customers at least 30 days notice | Pick an effective date at least 30 days ahead. |
+| `billstrato.notice_too_short` | 400 | Give customers at least 30 days notice | Pick a later effective date: a new sub-processor needs 30 days of notice, a fee increase six weeks (terms § 8). |
 | `billstrato.objection_not_found` | 404 | objection not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.objection_period_over` | 409 | This sub-processor is already in effect; objections are possible until it starts | The sub-processor is already in effect. |
 | `billstrato.offer_code_budget` | 409 | This quarter already has … of … codes ordered | This quarter's offer code budget is used up; raise it or wait. |
@@ -741,12 +780,15 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 | `billstrato.order_not_found` | 404 | order not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.origin_not_allowed` | 403 | This origin is not allowed for the publishable key | Add the web origin to the publishable key's allowed origins. |
 | `billstrato.payload_too_large` | 413 | The webhook body is too large | The provider sent a body over the limit; nothing to do on your side. |
+| `billstrato.platform_terms_not_found` | 404 | platform terms not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.price_archived` | 409 | … is no longer sold | Sell the product's current price instead. |
-| `billstrato.price_mismatch` | 400 | The new price must have the same currency and billing period | Migrate only between prices with the same currency and billing period. |
+| `billstrato.price_mismatch` | 400 | The price belongs to …, not … | Migrations: choose a new price with the same currency and billing period. Comps: the price_uuid must belong to the product you name, or send only one of them. |
 | `billstrato.price_not_found` | 404 | price not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.price_required` | 403 | Clients can only buy catalog prices | Clients can only buy catalog prices; create the price in the catalog. |
+| `billstrato.product_grants_nothing` | 400 | … unlocks no entitlement. Add entitlements to the product first. | Add entitlements to the product before giving it as a comp. |
 | `billstrato.product_kind_fixed` | 409 | The kind of a product cannot change | Create a new product instead of changing its kind. |
 | `billstrato.product_not_found` | 404 | product not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.product_required` | 400 | Name the product (identifier) or one of its prices (price_uuid) | Name the product (identifier) or one of its prices (price_uuid). |
 | `billstrato.project_archived` | 403 | The project of this key is archived | Use a key of an active project. |
 | `billstrato.project_not_found` | 404 | project not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.project_required` | 400 | project_uuid and environment are required | Send project_uuid and environment, or use a project-bound key. |
@@ -774,8 +816,10 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 | `billstrato.start_first` | 409 | Play "Subscription starts" for this user and product first | Play 'Subscription starts' for this customer and product first. |
 | `billstrato.store_offer_not_found` | 404 | store offer not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.sub_processor_not_found` | 404 | sub processor not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
-| `billstrato.subscription_ended` | 409 | An ended subscription cannot be resumed; start a new one | The subscription has ended and cannot be resumed. Start a new subscription with a checkout (or a new scenario in the sandbox). |
+| `billstrato.subscription_ended` | 409 | The subscription has ended; start a new one | The subscription has ended and cannot be resumed. Start a new subscription with a checkout (or a new scenario in the sandbox). |
 | `billstrato.subscription_not_found` | 404 | subscription not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.subscription_not_renewing` | 409 | The subscription ends with this period. Resume it before scheduling a plan change | The subscription is canceled at the end of the period, so there is no next period to change. Resume it first, or change the plan now. |
+| `billstrato.terms_in_effect` | 409 | This change is in effect and stays as it is. Schedule a new change instead | Platform admins: this fee change is already in effect and stays as it is. Schedule a new change instead. |
 | `billstrato.too_many_domains` | 409 | A workspace verifies at most 20 domains | Stay within the limit in the message: split the request or remove old entries. |
 | `billstrato.too_many_packages` | 400 | An offering has at most 30 packages | Stay within the limit in the message: split the request or remove old entries. |
 | `billstrato.too_many_prices` | 400 | A product has at most 50 prices | Stay within the limit in the message: split the request or remove old entries. |
@@ -784,7 +828,8 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 | `billstrato.transaction_not_found` | 404 | transaction not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.unknown_event_type` | 400 | … is not an event type | Use an event type from the atlas. |
 | `billstrato.unsupported` | 422 | Mollie subscriptions support codes for the first payment only | The provider does not support this; the message says what works instead. |
-| `billstrato.use_credits` | 400 | … is a credit balance. Use the credits endpoint. | Book credits with POST /customers/credits, not with grants. |
+| `billstrato.use_credits` | 400 | … is a credit balance. Use the credits endpoint or a credit grant. | Book credits with POST /customers/credits or a credit grant (POST /customers/credit_grants/create), not with /customers/grant. |
+| `billstrato.valid_from_in_past` | 400 | A change applies from now on. Bookings already made keep the share of their day; a past date would not change them | Platform admins: a fee change applies from now on. Choose today or a later day. |
 | `billstrato.vault_error` | 500 | The offer code cannot be opened | An internal error; it is logged. Retry, and contact support if it stays. |
 | `billstrato.webhook_endpoint_not_found` | 404 | webhook endpoint not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.workspace_not_found` | 404 | workspace not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
@@ -812,6 +857,7 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 | Pause collection | – | – | – | yes | – | yes |
 | Give free days | yes | – | yes | – | yes | yes |
 | Change plan | – | – | yes | yes | – | yes |
+| Change plan at the end of the paid period | – | – | yes | yes | – | yes |
 | Family Sharing | yes | – | – | – | – | – |
 | Billstrato registers the provider webhook for you | – | yes | yes | yes | – | yes |
 | Amounts sent with each checkout (no catalog at the provider) | – | yes | yes | – | – | – |
@@ -821,6 +867,7 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 - Products and prices are created in App Store Connect, then imported or mapped.
 - Only Apple and the customer can refund or cancel.
 - Price increases need the customer's consent in the App Store.
+- Plan changes happen in the app; Apple moves downgrades to the next renewal and Billstrato shows them as pending.
 - Promotion codes work as Apple offer codes or signed promotional offers only (App Review 3.1.1).
 
 **Klarna**
@@ -838,6 +885,7 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 
 - No promotion codes on subscriptions.
 - Whole amounts only in HUF, TWD and JPY.
+- A plan change starts with the next billing cycle and only after the customer approves it on PayPal (approval_url).
 
 **Google Play**
 
@@ -848,6 +896,7 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 
 - Disputes on subscription charges are booked but do not end access by themselves.
 - Renewals that need 3-D Secure raise subscription.action_required.
+- A plan change at the end of the period is a subscription schedule; canceling or changing now releases it.
 
 ## Edge cases
 
@@ -928,6 +977,30 @@ Events: `subscription.revoked`
 Every booking has a key and counts once. Consumption never goes below zero, also under parallel requests. Yearly plans can refill monthly.
 
 Events: `credits.granted`, `credits.consumed`, `credits.deducted`
+
+### Expiring credits
+
+Credits booked with an expiry (POST /customers/credits with expires_at, or a credit grant with expires_after or expires_at) are spent first, earliest expiry first; credits without expiry last. What is unspent lapses as an expired booking before any balance check, so it cannot be spent, and a lapse never takes a balance below zero.
+
+Events: `credits.expired`
+
+### Grants with dates
+
+A grant can start in the future and end on a date or with its revocation; one manual or referral grant can be changed or revoked on its own. Access is computed at every read, so starts and ends take effect on time; the worker only announces them within a minute.
+
+Events: `customer.entitlements_changed`
+
+### Comps
+
+A catalog product for free: its features as one grant group and its credits refilled each period (the price's billing interval, else one month, UTC from starts_at; a period from the 31st ends on the last day of a shorter month). No transaction, fee or MRR. Never a double refill: while an active or trialing subscription refills the same balance, the comp skips it. After downtime only the current period is booked.
+
+Events: `customer.entitlements_changed`, `credits.granted`
+
+### Credit grants
+
+Credits once or every day, week, month or year, mode add (books the amount) or top_up (raises the balance to the amount, never lowers it). Each period is booked once; after downtime add books every missed period (at most the latest 31), top_up only the current one. A start in the past books the current period only, and a booking that would already have lapsed is skipped.
+
+Events: `credits.granted`, `credits.expired`
 
 ### GDPR erasure
 
@@ -1138,6 +1211,27 @@ Moving a live app is a cut-over, not a rewrite. Your customers keep their subscr
 
 The plan below keeps your old system working until Billstrato has proven itself. Nobody loses access on the way, and you can stop at any step.
 
+## Where you come from
+
+### RevenueCat
+
+The words carry over almost one to one, so your app code changes little:
+
+| RevenueCat | Billstrato |
+|---|---|
+| App User ID, aliases | `app_user_id`, aliases (kept by the import) |
+| Entitlement | Entitlement |
+| Product | Product with prices per provider |
+| Offering, package | Offering, package |
+| Virtual currency | Credit entitlement |
+| Webhooks, Customer Info | Signed events, `GET /client/customer` |
+
+Import from the scheduled data export or with an API key (below), and let Billstrato forward the store notifications to RevenueCat until you switch.
+
+### Stripe Billing
+
+Keep your Stripe account and your subscriptions. Billstrato reads them (import below), adds its own webhook endpoint next to yours and from then on tells your app what each customer owns, on the web and in the stores alike.
+
 ## The plan
 
 1. **Connect the providers** in Billstrato with the same accounts: App Store (In-App Purchase key), Google Play (service account), Stripe. Map or import the catalog, so every store product has its Billstrato product and entitlements.
@@ -1153,12 +1247,16 @@ The plan below keeps your old system working until Billstrato has proven itself.
 
 | Source | What you give | How a row becomes a purchase |
 |---|---|---|
-| RevenueCat export | The CSV of a scheduled data export (transactions) | App Store: looked up at Apple by the original transaction id. Google Play: the export only knows the order id, so the purchase is linked to the customer and granted until its end date; the first Google notification attaches it for good. Promotional: a grant until the end date. Stripe: looked up at Stripe. |
-| RevenueCat API | A RevenueCat secret API key (v2) and the project id | Customers, aliases, subscriptions and purchases are read page by page; store ids are looked up at Apple, Google and Stripe. The key is sealed for the run and deleted when it ends. |
+| RevenueCat export | The transactions file of a scheduled data export in CSV format, as `.csv` or the `.csv.gz` RevenueCat delivers (the console unpacks it; Parquet is not read) | App Store: looked up at Apple by the original transaction id. Google Play: the export only knows the order id, so the purchase is linked to the customer and granted until its end date; the first Google notification attaches it for good. Promotional: a grant until the end date. Stripe: looked up at Stripe. |
+| RevenueCat API | A RevenueCat secret API key (v2) and the project id | Every customer's subscriptions and purchases (API v2) are read page by page, only those of the import's environment, and the aliases of customers who bought something; store ids are looked up at Apple, Google and Stripe. Customers without a purchase are not imported: your app creates them when the user signs in. Google one-time purchases take their Google product id from the RevenueCat product. Requests stay below RevenueCat's 480 per minute; when RevenueCat asks to slow down, the import waits and continues. The key is sealed for the run and deleted when it ends. |
 | App Store | A list of original transaction ids | Looked up at Apple. The `appAccountToken` names the customer if your app set it; otherwise the purchase waits under the Apple id until your app signs in. |
 | Google Play | A list of purchase tokens (`product_id:token` for one-time products) | Looked up at Google. |
 | Stripe | Nothing: every subscription of the connected account | The app user id comes from a rule: `auto` (metadata `app_user_id`, else the Stripe customer id), `metadata:<key>`, `email` or `customer_id`. |
 | CSV | `app_user_id, provider, store_id, product_id, email, entitlements, expires_at` | Like the store lists above. `provider` `grant` gives the entitlements until `expires_at` without a store. |
+
+**Large RevenueCat projects: use the export.** RevenueCat's customer list does not say who bought something, so the API import has to check every customer, also everyone who only opened the app once: two requests per customer at RevenueCat's limit, about 13,000 customers an hour. A project with 100,000 users takes most of a day, a dry run as well. The scheduled data export holds only the purchases and imports in minutes: in RevenueCat, Integrations → Scheduled data exports, add an export in CSV format to your storage bucket, and upload the transactions file as *RevenueCat export*. To look at the API import first, give a dry run a quick check (`options.preview_customers`, for example 500): it reads only the first customers and finishes in minutes. A real import always reads every customer; `preview_customers` is refused there.
+
+**Progress.** While an import collects, the console shows how many customers it has checked, how many had purchases, the rows found, the requests per second, how often RevenueCat slowed it down and how long it has been running; RevenueCat does not say how many customers a project has, so there is no percentage until the rows are known. While rows are processed it shows the position and the time left. `GET /api/v1/imports/get` and `/imports/list` return the same figures in `progress`.
 
 **Nothing from a file unlocks money by itself.** Store ids are looked up at Apple, Google and Stripe, and only their signed answer creates a subscription. Grants are the exception: they say "until", and you see each one in the report.
 
@@ -1413,7 +1511,7 @@ curl https://api.billstrato.com/api/v1/client/discounts/resolve   -H "X-Billstra
 | `google_offer` | Picks the subscription offer `offer_id` on `base_plan_id` and launches the purchase with its offer token. |
 | `checkout_discount` | Web only: passes the code to the checkout. |
 
-`409 discount_not_available_on_platform` means the merchant has not set the code up for this store. Show the normal price.
+`409 discount_not_available_on_platform` means the merchant has not set the code up for this store. Show the normal price. `409 discount_already_used` and `409 discount_first_purchase_only` mean the code's limits for this customer are reached (`max_per_customer`, `first_purchase_only` on the code).
 
 **How it works per store.** Set it up in the console under Catalog, Discounts, Stores.
 
@@ -1567,8 +1665,15 @@ A rotation signs with both secrets for 24 hours, so you can deploy the new one w
 | Win customers back | `subscription.canceled`, `subscription.grace_period_entered` |
 | Ship goods | `order.paid` |
 | Obey the law | `legal.cancellation_received`, `legal.withdrawal_received` |
+| Mirror credit balances | `credits.granted`, `credits.consumed`, `credits.deducted`, `credits.expired` |
 
 The full list is in the console when you add an endpoint, and at `GET /events/types`.
+
+## Grants and credits
+
+- `customer.entitlements_changed` is also sent when time changes access without a request: a scheduled grant or comp starts, or a grant or comp reaches its end. A worker checks every minute, so it arrives within about a minute.
+- `credits.expired` is sent when credits with an expiry lapse unspent. `data`: `customer`, `entitlement`, `delta` (negative), `balance`, `reason` (`expired`), `lot_id` (the booking that lapsed).
+- `credits.granted` carries `expires_at` when the booking lapses. From a comp or a credit grant it also carries `reason` `grant` and `grant_id` (the comp or credit grant).
 
 
 ---
@@ -1629,6 +1734,7 @@ Billstrato asks the same of every provider. Where a provider has no way to do so
 | Pause | ✓ | ✓ | – | – | – | – |
 | Extend a period | ✓ | – | ✓ | – | ✓ | ✓ |
 | Change the plan of a running subscription | ✓ | ✓ | ✓ | – | – | – |
+| Change the plan at the end of the period | ✓ | ✓ | ✓ | – | – | – |
 | Family Sharing | – | – | – | – | ✓ | – |
 | Sets up its webhook itself | ✓ | ✓ | ✓ | ✓ | – | – |
 
@@ -1642,7 +1748,22 @@ Billstrato asks the same of every provider. Where a provider has no way to do so
 - **Stripe** can do everything in the table.
 - **Discount codes** work with every web provider: Stripe gets the code itself, Mollie and Klarna get the reduced amount. In the apps, codes become App Store offer codes or Google Play offers (see Mobile apps).
 
+### Plan changes now or at the end of the period
+
+`POST /subscriptions/change` moves a subscription to another price. By default (`effective: "now"`) it changes at once, prorated unless `proration` is `none`. With `effective: "period_end"` the customer keeps the current plan until the paid period ends and is not charged or credited now, the usual way to downgrade. Until then the subscription shows `pending_price_id` and `pending_change_at`, and `subscription.change_scheduled` goes out; when the period rolls over it is on the new price (`subscription.product_changed`). Changing to the price it has now drops a scheduled change (`subscription.change_canceled`).
+
+- **Stripe** keeps the change in a subscription schedule (current price until the period end, then the new one, then Stripe lets go). Canceling or changing now releases the schedule first; a schedule changed in Stripe's dashboard shows up too.
+- **Mollie** always switches at the next payment, whichever `effective` you send.
+- **PayPal** revises the plan from the next billing cycle on, and only once the customer agreed on PayPal: the answer carries `approval_url`, send the customer there. Without consent the plan stays. PayPal does not report the waiting plan, so nothing shows as pending.
+- **App Store and Google Play**: the customer changes plans in your app. Apple moves downgrades to the next renewal, Google Play's deferred replacement does the same; Billstrato shows these as pending too and sends the same events. From a server the change is refused (`provider_cannot`).
+
+Customers can also schedule a cheaper plan themselves on the manage link's plan page (`change_url`, Stripe and Mollie): it lists the cheaper prices of the same product or of products that unlock the same entitlements, in the same currency, and offers to keep the current plan when a change is pending. A plain manage link of a Stripe customer who could switch to a cheaper plan, or has a change pending, opens this list instead of going straight to the Stripe portal; "Manage at Stripe" there still opens the portal, and `direct_url` for apps stays the portal.
+
+While a change is scheduled, pausing and giving free days are refused with `409 change_scheduled` at Stripe and Mollie: both would move the period the change waits for. Keep the current plan first. A price migration leaves such subscriptions alone (see below).
+
 ### Price changes for existing subscribers
+
+Subscriptions with a plan change scheduled for the end of the period are skipped, when the migration is made and again when it is due: the customer's own choice wins, they never go back to the plan they left. The migration reports them under `skipped_reasons` as `change_scheduled`.
 
 A new price never moves running subscriptions by itself. To move them, start a price migration (`POST /catalog/prices/migrate`) with at least 30 days notice:
 
@@ -1703,9 +1824,18 @@ Base URL https://api.billstrato.com/api/v1. Server calls send `Authorization: Be
 - `GET /customers/info`: Entitlements, credits, subscriptions, orders and transactions of one customer. Fields: app_user_id (? = optional).
 - `POST /customers/upsert`: Create or update a customer. Fields: app_user_id, email?, display_name?, country?, locale?, attributes? (? = optional).
 - `POST /customers/session`: Create a client token for one customer. Fields: app_user_id, ttl_minutes? (? = optional).
-- `POST /customers/grant` (Idempotency-Key): Give an entitlement for free. Fields: app_user_id, entitlement, days?, note? (? = optional).
-- `POST /customers/revoke`: Revoke manual grants. Fields: app_user_id, entitlement, reason? (? = optional).
-- `POST /customers/credits`: Add or consume credits. Never below zero, each key counts once. Fields: app_user_id, entitlement, delta, idempotency_key_body, note? (? = optional).
+- `POST /customers/grant` (Idempotency-Key): Give a feature for free. A future starts_at unlocks it then; days or expires_at end it, neither means until revoked. Fields: app_user_id, entitlement, days?, starts_at?, expires_at?, note? (? = optional).
+- `POST /customers/revoke`: Revoke all manual grants of one entitlement. Fields: app_user_id, entitlement, reason? (? = optional).
+- `GET /customers/grants`: Grants, comps, credit grants and expiring credits of one customer, each with its status. Fields: app_user_id (? = optional).
+- `POST /customers/grants/update`: Change the end or note of one manual or referral grant. An end in the past ends it now. Fields: grant_uuid, expires_at?, until_revoked?, note? (? = optional).
+- `POST /customers/grants/revoke`: Revoke one manual or referral grant. Fields: grant_uuid, reason? (? = optional).
+- `POST /customers/comps/create` (Idempotency-Key): Give a catalog product for free: its features, and its credits refilled each period. No money, no fee. Fields: app_user_id, product?, price_uuid?, starts_at?, expires_at?, days?, note? (? = optional).
+- `POST /customers/comps/update`: Change the end or note of a comp and all its grants. Fields: comp_uuid, expires_at?, until_revoked?, note? (? = optional).
+- `POST /customers/comps/revoke`: End a comp now. Credits already booked stay. Fields: comp_uuid, reason? (? = optional).
+- `POST /customers/credits`: Add or consume credits. Never below zero, each key counts once. Added credits with expires_at lapse if unspent. Fields: app_user_id, entitlement, delta, idempotency_key_body, note?, expires_at? (? = optional).
+- `POST /customers/credit_grants/create` (Idempotency-Key): Book credits once or every day, week, month or year: mode add or top_up, optional expiry. Fields: app_user_id, entitlement, amount, interval?, mode?, starts_at?, ends_at?, expires_after?, expires_at?, note? (? = optional).
+- `POST /customers/credit_grants/update`: Change a credit grant from its next booking on. Fields: credit_grant_uuid, amount?, mode?, ends_at?, until_revoked?, expires_after?, expires_at?, note? (? = optional).
+- `POST /customers/credit_grants/revoke`: Stop further bookings. Credits already booked stay. Fields: credit_grant_uuid, reason? (? = optional).
 - `POST /customers/alias`: Merge an anonymous customer into an account. Fields: from_app_user_id, to_app_user_id (? = optional).
 - `GET /customers/export`: Everything stored about a customer. Fields: app_user_id (? = optional).
 - `POST /customers/erase`: Remove personal data. Stops renewals at the provider first; 409 active_store_subscription while an App Store subscription renews. Fields: app_user_id, force? (? = optional).
@@ -1719,7 +1849,7 @@ Base URL https://api.billstrato.com/api/v1. Server calls send `Authorization: Be
 - `POST /subscriptions/resume`: Undo a cancellation or a pause. Fields: subscription_uuid (? = optional).
 - `POST /subscriptions/pause`: Pause collection. Fields: subscription_uuid, resumes_at? (? = optional).
 - `POST /subscriptions/extend`: Give free days. Fields: subscription_uuid, days (? = optional).
-- `POST /subscriptions/change`: Move to another price. Fields: subscription_uuid, price_uuid, proration? (? = optional).
+- `POST /subscriptions/change`: Move to another price, now (default) or with effective period_end when the paid period ends (shown as pending_price_id until then; the current price drops a scheduled change). PayPal answers with approval_url: the customer agrees on PayPal and the plan starts with the next billing cycle. Fields: subscription_uuid, price_uuid, proration?, effective? (? = optional).
 - `POST /subscriptions/price_change/decide`: Record the customer's answer to a price increase, for example from your app. No means the subscription ends with its paid period. Fields: subscription_uuid, accept (? = optional).
 - `POST /subscriptions/manage_link`: One link where the customer manages or cancels at the provider that bills them: Stripe portal, PayPal, App Store, Google Play, or a hosted page for Mollie. Also returns cancel_url and withdraw_url: personal pages where this customer cancels or withdraws with one click, without typing name or address. Fields: app_user_id, subscription_uuid?, return_url?, expires_in_hours? (? = optional).
 - `POST /refunds/create` (Idempotency-Key): Refund a charge in full or in part. Fields: transaction_uuid, amount_minor?, reason?, revoke_access? (? = optional).
@@ -1741,7 +1871,7 @@ Writes are declarative. Send them on every deploy.
 - `POST /catalog/entitlements/delete`: Delete an unused entitlement. Fields: identifier (? = optional).
 - `POST /catalog/offerings/upsert`: Create or update an offering. Fields: identifier, name, packages, is_default?, metadata? (? = optional).
 - `POST /catalog/offerings/delete`: Delete an offering. Fields: identifier (? = optional).
-- `POST /catalog/discounts/upsert`: Create a promotion code. Fields: code, name, discount_type, percent_bps?, amount_minor?, currency?, duration?, duration_months?, product_identifier?, max_redemptions?, expires_at? (? = optional).
+- `POST /catalog/discounts/upsert`: Create a promotion code. Fields: code, name, discount_type, percent_bps?, amount_minor?, currency?, duration?, duration_months?, product_identifier?, max_redemptions?, expires_at?, max_per_customer?, first_purchase_only? (? = optional).
 - `POST /catalog/discounts/archive`: Stop a promotion code. Fields: code (? = optional).
 - `POST /catalog/discounts/store_offers/upsert`: Link a promotion code to an App Store or Google Play offer. Fields: code, store, kind, store_product_id, offer_id?, base_plan_id?, reference_name?, custom_code?, active?, low_watermark?, batch_size?, batch_validity_days?, daily_issue_cap?, quarterly_budget? (? = optional).
 - `POST /catalog/discounts/store_offers/remove`: Stop applying a code in one store. Fields: code, store (? = optional).
@@ -1780,8 +1910,8 @@ Writes are declarative. Send them on every deploy.
 - `GET /providers/catalog`: Supported providers and capabilities.
 - `POST /providers/verify`: Check stored credentials. Fields: provider, app_id? (? = optional).
 - `POST /providers/forwarding`: Pass every App Store or Google Play notification on to a second URL, unchanged and still signed (for example RevenueCat while you switch). Empty url stops it. Fields: provider, app_id?, url? (? = optional).
-- `POST /imports/start`: Import customers and purchases. source is revenuecat_csv, revenuecat_api, stripe, app_store, play_store or csv; options takes stripe_match and revenuecat_project_id. Store ids are looked up at Apple, Google and Stripe; only their answer unlocks anything. Webhooks stay quiet unless send_events. See Switching to Billstrato. Fields: source, dry_run?, send_events?, csv?, ids?, options?, api_key? (? = optional).
-- `GET /imports/get`: Progress, counts per outcome and the report of rows that did not go through. Fields: import_id (? = optional).
+- `POST /imports/start`: Import customers and purchases. source is revenuecat_csv, revenuecat_api, stripe, app_store, play_store or csv; options takes stripe_match, revenuecat_project_id and, for a revenuecat_api dry run only, preview_customers (check only the first N customers). Store ids are looked up at Apple, Google and Stripe; only their answer unlocks anything. Webhooks stay quiet unless send_events. See Switching to Billstrato. Fields: source, dry_run?, send_events?, csv?, ids?, options?, api_key? (? = optional).
+- `GET /imports/get`: Progress, counts per outcome and the report of rows that did not go through. progress has customers_checked, customers_with_purchases, api_calls, rate_limited(_seconds), pages, elapsed_seconds, customers_per_min, calls_per_second and, where a total is known, estimate_seconds. Fields: import_id (? = optional).
 - `GET /imports/list`: The last 50 imports.
 - `POST /imports/cancel`: Stop a running import. What is done stays. Fields: import_id (? = optional).
 - `GET /console_analytics/overview`: Recurring and net revenue per currency. Fields: days (? = optional).
@@ -1989,7 +2119,7 @@ The same calls exist in every server SDK (Dart servers use `request`):
 | Revenue, MRR, churn, cohorts | `Analytics.Report` | `analytics.report` | `analytics.report` |
 | CSV or DATEV export for your tax advisor | `Analytics.ExportBookings` + `Bytes()` | `analytics.export_bookings` + `export_bytes` | `analytics.exportBookings` + `exportBytes` |
 
-Manage links now also carry `cancel_url` and `withdraw_url`: personal one-click pages for that customer. In apps, `getPriceChange` / `decidePriceChange` (TypeScript client, Dart) show and answer an opt-in price increase from the token in `consent_url`, and `syncAppStoreReceipt` unlocks StoreKit 1 receipts.
+Manage links now also carry `cancel_url`, `withdraw_url` and `change_url`: personal one-click pages for that customer. In apps, `getPriceChange` / `decidePriceChange` (TypeScript client, Dart) show and answer an opt-in price increase from the token in `consent_url`, and `syncAppStoreReceipt` unlocks StoreKit 1 receipts.
 
 ## Not in the SDKs, on purpose
 
@@ -2115,6 +2245,7 @@ The answer carries three links made for this one customer:
 | `url` | Their subscriptions, or straight the provider's portal (Stripe, PayPal, App Store, Google Play) |
 | `cancel_url` | Their running subscriptions with one **Jetzt kündigen** button |
 | `withdraw_url` | Their purchases of the last weeks with one **Widerruf bestätigen** button |
+| `change_url` | A cheaper plan from the end of the paid period, or keeping the current plan (Stripe and Mollie) |
 
 Name and address come from the customer record, so the customer only picks the contract and clicks. The confirmation in text form goes to the stored address; only when you have none, the page asks for one.
 
@@ -2163,6 +2294,8 @@ Billstrato never issues invoices in your name. It is not a merchant of record: y
 - **What counts**: the structured XML. If a PDF copy says something different, the XML wins (BMF letters of 15 October 2024 and 15 October 2025).
 
 ## Billstrato's fee invoices to you
+
+A month without any fee gets no invoice. That is always the case on a free plan (an individually agreed share of 0 %): no invoice, no e-invoice and nothing to book, and no billing details or payment method are needed while nothing from before is open.
 
 Every monthly fee invoice comes in two parts with identical content:
 

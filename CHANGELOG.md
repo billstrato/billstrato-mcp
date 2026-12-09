@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- New tools: list_customer_grants, grant_entitlement, update_grant, revoke_grant, create_comp, update_comp, revoke_comp, create_credit_grant, update_credit_grant, revoke_credit_grant (writes sandbox-only, like adjust_credits).
+- adjust_credits takes `expires_at`: added credits lapse then.
+
 ## 0.1.0
 
 - First release: stdio MCP server with search_docs, get_atlas, generate_integration_plan, verify_webhook_signature, get_project, list_catalog, upsert_entitlement, upsert_product, upsert_offering, get_customer, adjust_credits, simulate_scenario and create_checkout_link.

@@ -26,6 +26,8 @@ export function keyMode(env: Env): Mode {
 const text = (s: string) => ({ content: [{ type: "text" as const, text: s }] });
 const json = (v: unknown) => text(JSON.stringify(v, null, 2));
 const fail = (s: string) => ({ content: [{ type: "text" as const, text: s }], isError: true });
+/** A point in time, RFC 3339 with offset, e.g. 2027-01-01T00:00:00Z. */
+const when = z.string().datetime({ offset: true });
 
 const ATLAS_SECTIONS = ["webhooks", "events", "subscription_states", "transitions", "order_states", "transaction_kinds", "errors", "providers", "capabilities", "sandbox_scenarios", "edge_cases", "timing"] as const;
 
@@ -163,14 +165,86 @@ export function createServer(env: Env = process.env as Env): McpServer {
 
   server.registerTool(
     "adjust_credits",
-    { title: "Grant or consume sandbox credits", description: "Adds (positive amount) or consumes (negative amount) credits of a sandbox customer. Each idempotency key counts once; consumption never goes below zero (402 insufficient_credits). Sandbox keys only.", inputSchema: { app_user_id: z.string().min(1), entitlement: z.string().min(1), amount: z.number().int().refine((n) => n !== 0, "not zero"), idempotency_key: z.string().min(1).max(255).optional(), note: z.string().optional() } },
-    async ({ app_user_id, entitlement, amount, idempotency_key, note }) =>
+    { title: "Grant or consume sandbox credits", description: "Adds (positive amount) or consumes (negative amount) credits of a sandbox customer. Each idempotency key counts once; consumption never goes below zero (402 insufficient_credits). Added credits can lapse at expires_at. Sandbox keys only.", inputSchema: { app_user_id: z.string().min(1), entitlement: z.string().min(1), amount: z.number().int().refine((n) => n !== 0, "not zero"), idempotency_key: z.string().min(1).max(255).optional(), note: z.string().optional(), expires_at: when.optional().describe("Only for a positive amount: what is not spent by then lapses") } },
+    async ({ app_user_id, entitlement, amount, idempotency_key, note, expires_at }) =>
       run(async () => {
         sandboxOnly("adjust_credits");
+        if (expires_at && amount < 0) throw new Error("expires_at is only for adding credits (a positive amount).");
         const key = idempotency_key ?? `mcp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const c = api().customers;
-        return amount > 0 ? c.addCredits(app_user_id, entitlement, amount, key, note ? { note } : undefined) : c.consumeCredits(app_user_id, entitlement, -amount, key, note ? { note } : undefined);
+        return amount > 0 ? c.addCredits(app_user_id, entitlement, amount, key, { note, expiresAt: expires_at }) : c.consumeCredits(app_user_id, entitlement, -amount, key, note ? { note } : undefined);
       }),
+  );
+
+  // Grants, comps and credit grants: free access and credits for a customer. Writes are sandbox-only like credits.
+  server.registerTool(
+    "list_customer_grants",
+    { title: "What a customer was given", description: "Grants (with source subscription/order/manual/referral/comp, status and whether they are editable), comps, credit grants and credits that lapse, of one customer.", inputSchema: { app_user_id: z.string().min(1) } },
+    async ({ app_user_id }) => run(() => api().customers.grants(app_user_id)),
+  );
+
+  server.registerTool(
+    "grant_entitlement",
+    { title: "Give a sandbox customer an entitlement", description: "Gives one entitlement for free: until revoked, for days, or until expires_at. A future starts_at schedules it. Sandbox keys only.", inputSchema: { app_user_id: z.string().min(1), entitlement: z.string().min(1), days: z.number().int().min(1).optional().describe("Not together with expires_at"), starts_at: when.optional().describe("Default now"), expires_at: when.optional(), note: z.string().max(500).optional() } },
+    async ({ app_user_id, entitlement, days, starts_at, expires_at, note }) =>
+      run(async () => (sandboxOnly("grant_entitlement"), api().customers.grant(app_user_id, entitlement, { days, startsAt: starts_at, expiresAt: expires_at, note }))),
+  );
+
+  server.registerTool(
+    "update_grant",
+    { title: "Change a manual grant", description: "Changes the end or note of one manual or referral grant (ids from list_customer_grants). An expires_at in the past ends it now. Sandbox keys only.", inputSchema: { grant_uuid: z.string().uuid(), expires_at: when.optional(), until_revoked: z.boolean().optional().describe("Removes the end; not together with expires_at"), note: z.string().max(500).optional() } },
+    async ({ grant_uuid, expires_at, until_revoked, note }) =>
+      run(async () => (sandboxOnly("update_grant"), api().customers.updateGrant(grant_uuid, { expiresAt: expires_at, untilRevoked: until_revoked, note }))),
+  );
+
+  server.registerTool(
+    "revoke_grant",
+    { title: "End a manual grant", description: "Ends one manual or referral grant now. Sandbox keys only.", inputSchema: { grant_uuid: z.string().uuid(), reason: z.string().optional() } },
+    async ({ grant_uuid, reason }) => run(async () => (sandboxOnly("revoke_grant"), api().customers.revokeGrant(grant_uuid, { reason }))),
+  );
+
+  server.registerTool(
+    "create_comp",
+    { title: "Give a sandbox customer a product", description: "Comp: gives a catalogue product for free, with all its feature entitlements and its credits booked each period like a subscription. No payment, no fee. Until revoked unless expires_at or days. Sandbox keys only.", inputSchema: { app_user_id: z.string().min(1), product: z.string().optional().describe("Product identifier; product or price_uuid is required"), price_uuid: z.string().uuid().optional().describe("Picks the refill interval"), starts_at: when.optional(), expires_at: when.optional(), days: z.number().int().min(1).optional(), note: z.string().max(500).optional() } },
+    async ({ app_user_id, product, price_uuid, starts_at, expires_at, days, note }) =>
+      run(async () => {
+        sandboxOnly("create_comp");
+        if (!product && !price_uuid) throw new Error("Give product (identifier) or price_uuid.");
+        return api().customers.createComp(app_user_id, { product, priceId: price_uuid, startsAt: starts_at, expiresAt: expires_at, days, note });
+      }),
+  );
+
+  server.registerTool(
+    "update_comp",
+    { title: "Change a comp", description: "Changes the end or note of a comp and all its grants. An expires_at in the past ends it now. Sandbox keys only.", inputSchema: { comp_uuid: z.string().uuid(), expires_at: when.optional(), until_revoked: z.boolean().optional(), note: z.string().max(500).optional() } },
+    async ({ comp_uuid, expires_at, until_revoked, note }) =>
+      run(async () => (sandboxOnly("update_comp"), api().customers.updateComp(comp_uuid, { expiresAt: expires_at, untilRevoked: until_revoked, note }))),
+  );
+
+  server.registerTool(
+    "revoke_comp",
+    { title: "End a comp", description: "Ends all grants of a comp now and stops its refills; credits already booked stay. Sandbox keys only.", inputSchema: { comp_uuid: z.string().uuid(), reason: z.string().optional() } },
+    async ({ comp_uuid, reason }) => run(async () => (sandboxOnly("revoke_comp"), api().customers.revokeComp(comp_uuid, { reason }))),
+  );
+
+  server.registerTool(
+    "create_credit_grant",
+    { title: "Give a sandbox customer credits regularly", description: "Books credits once or every day/week/month/year. mode add books amount each period, top_up raises the balance to amount. expires_after (period, 30d, 2w, 3m, 1y) or expires_at lets bookings lapse. Sandbox keys only.", inputSchema: { app_user_id: z.string().min(1), entitlement: z.string().min(1).describe("A credit entitlement"), amount: z.number().int().min(1).max(1e12), interval: z.enum(["once", "day", "week", "month", "year"]).optional(), mode: z.enum(["add", "top_up"]).optional(), starts_at: when.optional(), ends_at: when.optional(), expires_after: z.string().regex(/^(period|\d+[dwmy])$/).optional(), expires_at: when.optional(), note: z.string().max(500).optional() } },
+    async ({ app_user_id, entitlement, amount, interval, mode, starts_at, ends_at, expires_after, expires_at, note }) =>
+      run(async () => (sandboxOnly("create_credit_grant"), api().customers.createCreditGrant(app_user_id, entitlement, amount, { interval, mode, startsAt: starts_at, endsAt: ends_at, expiresAfter: expires_after, expiresAt: expires_at, note }))),
+  );
+
+  server.registerTool(
+    "update_credit_grant",
+    { title: "Change a credit grant", description: "Changes a credit grant from its next booking on; bookings already made keep their amount and expiry. An ends_at in the past stops further bookings. Sandbox keys only.", inputSchema: { credit_grant_uuid: z.string().uuid(), amount: z.number().int().min(1).max(1e12).optional(), mode: z.enum(["add", "top_up"]).optional(), ends_at: when.optional(), until_revoked: z.boolean().optional(), expires_after: z.string().regex(/^(none|period|\d+[dwmy])$/).optional().describe("none removes it"), expires_at: when.optional(), note: z.string().max(500).optional() } },
+    async ({ credit_grant_uuid, amount, mode, ends_at, until_revoked, expires_after, expires_at, note }) =>
+      run(async () => (sandboxOnly("update_credit_grant"), api().customers.updateCreditGrant(credit_grant_uuid, { amount, mode, endsAt: ends_at, untilRevoked: until_revoked, expiresAfter: expires_after, expiresAt: expires_at, note }))),
+  );
+
+  server.registerTool(
+    "revoke_credit_grant",
+    { title: "Stop a credit grant", description: "Stops further bookings; credits already booked stay and lapse as booked. Sandbox keys only.", inputSchema: { credit_grant_uuid: z.string().uuid(), reason: z.string().optional() } },
+    async ({ credit_grant_uuid, reason }) => run(async () => (sandboxOnly("revoke_credit_grant"), api().customers.revokeCreditGrant(credit_grant_uuid, { reason }))),
   );
 
   server.registerTool(

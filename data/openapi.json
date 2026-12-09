@@ -686,6 +686,15 @@
                   "expires_at": {
                     "type": "string",
                     "format": "date-time"
+                  },
+                  "max_per_customer": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "How often one customer may use the code. Empty: no limit per customer."
+                  },
+                  "first_purchase_only": {
+                    "type": "boolean",
+                    "description": "Only for customers who never paid in this project"
                   }
                 }
               }
@@ -3477,11 +3486,515 @@
         }
       }
     },
+    "/customers/comps/create": {
+      "post": {
+        "operationId": "createComp",
+        "summary": "Give a catalog product for free: its features, and its credits refilled each period",
+        "description": "Give a catalog product for free: its features, and its credits refilled each period. No money, no fee.",
+        "tags": [
+          "Customers"
+        ],
+        "security": [
+          {
+            "secretKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Engine routes answer { result: … }; list routes answer the rows."
+                }
+              }
+            }
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-billstrato-permission": "customer:own:update",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "app_user_id"
+                ],
+                "properties": {
+                  "app_user_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "product": {
+                    "type": "string",
+                    "description": "Product identifier (or price_uuid)"
+                  },
+                  "price_uuid": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Price: its billing interval is the refill period. Default: the product, refilled monthly"
+                  },
+                  "starts_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Start. Default now; a future start unlocks then"
+                  },
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "End. Leave out (and days) for until revoked"
+                  },
+                  "days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 36500,
+                    "description": "Length in days, instead of expires_at"
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Free text for your team, shown in the console"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "description": "Any unique string; a retry with the same key and body never acts twice."
+          }
+        ]
+      }
+    },
+    "/customers/comps/revoke": {
+      "post": {
+        "operationId": "revokeComp",
+        "summary": "End a comp now",
+        "description": "End a comp now. Credits already booked stay.",
+        "tags": [
+          "Customers"
+        ],
+        "security": [
+          {
+            "secretKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Engine routes answer { result: … }; list routes answer the rows."
+                }
+              }
+            }
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-billstrato-permission": "customer:own:update",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "comp_uuid"
+                ],
+                "properties": {
+                  "comp_uuid": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "The comp (id from /customers/grants)"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "Why, shown in the history (60 characters)"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/customers/comps/update": {
+      "post": {
+        "operationId": "updateComp",
+        "summary": "Change the end or note of a comp and all its grants",
+        "description": "Change the end or note of a comp and all its grants.",
+        "tags": [
+          "Customers"
+        ],
+        "security": [
+          {
+            "secretKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Engine routes answer { result: … }; list routes answer the rows."
+                }
+              }
+            }
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-billstrato-permission": "customer:own:update",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "comp_uuid"
+                ],
+                "properties": {
+                  "comp_uuid": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "The comp (id from /customers/grants)"
+                  },
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "New end. In the past: the comp ends now"
+                  },
+                  "until_revoked": {
+                    "type": "boolean",
+                    "description": "No end: the comp lasts until it is revoked"
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Free text for your team, shown in the console"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/customers/credit_grants/create": {
+      "post": {
+        "operationId": "createCreditGrant",
+        "summary": "Book credits once or every day, week, month or year: mode add or top_up, optional expiry",
+        "description": "Book credits once or every day, week, month or year: mode add or top_up, optional expiry.",
+        "tags": [
+          "Customers"
+        ],
+        "security": [
+          {
+            "secretKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Engine routes answer { result: … }; list routes answer the rows."
+                }
+              }
+            }
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-billstrato-permission": "customer:own:update",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "app_user_id",
+                  "entitlement",
+                  "amount"
+                ],
+                "properties": {
+                  "app_user_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "entitlement": {
+                    "type": "string",
+                    "description": "Credit balance (entitlement identifier)"
+                  },
+                  "amount": {
+                    "type": "integer",
+                    "description": "Credits per period (add) or the balance to top up to (top_up)"
+                  },
+                  "interval": {
+                    "type": "string",
+                    "enum": [
+                      "once",
+                      "day",
+                      "week",
+                      "month",
+                      "year"
+                    ],
+                    "description": "once (default), day, week, month or year"
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "add",
+                      "top_up"
+                    ],
+                    "description": "add (default) books amount each period; top_up raises the balance to amount, never lowers it"
+                  },
+                  "starts_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "First booking. Default now"
+                  },
+                  "ends_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "No booking from then on. Leave out for until revoked"
+                  },
+                  "expires_after": {
+                    "type": "string",
+                    "maxLength": 20,
+                    "description": "Unspent credits of each booking lapse: period (at the end of their period) or a length like 30d, 2w, 3m, 1y"
+                  },
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Unspent credits of every booking lapse at this time"
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Free text for your team, shown in the console"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "description": "Any unique string; a retry with the same key and body never acts twice."
+          }
+        ]
+      }
+    },
+    "/customers/credit_grants/revoke": {
+      "post": {
+        "operationId": "revokeCreditGrant",
+        "summary": "Stop further bookings",
+        "description": "Stop further bookings. Credits already booked stay.",
+        "tags": [
+          "Customers"
+        ],
+        "security": [
+          {
+            "secretKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Engine routes answer { result: … }; list routes answer the rows."
+                }
+              }
+            }
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-billstrato-permission": "customer:own:update",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "credit_grant_uuid"
+                ],
+                "properties": {
+                  "credit_grant_uuid": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "The credit grant (id from /customers/grants)"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "Why, shown in the history (60 characters)"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/customers/credit_grants/update": {
+      "post": {
+        "operationId": "updateCreditGrant",
+        "summary": "Change a credit grant from its next booking on",
+        "description": "Change a credit grant from its next booking on.",
+        "tags": [
+          "Customers"
+        ],
+        "security": [
+          {
+            "secretKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Engine routes answer { result: … }; list routes answer the rows."
+                }
+              }
+            }
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-billstrato-permission": "customer:own:update",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "credit_grant_uuid"
+                ],
+                "properties": {
+                  "credit_grant_uuid": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "The credit grant (id from /customers/grants)"
+                  },
+                  "amount": {
+                    "type": "integer",
+                    "description": "New amount"
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "add",
+                      "top_up"
+                    ],
+                    "description": "add or top_up"
+                  },
+                  "ends_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "New end. In the past: no further booking"
+                  },
+                  "until_revoked": {
+                    "type": "boolean",
+                    "description": "No end"
+                  },
+                  "expires_after": {
+                    "type": "string",
+                    "maxLength": 20,
+                    "description": "period, a length like 30d, or none to stop expiring"
+                  },
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Unspent credits of later bookings lapse at this time"
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Free text for your team, shown in the console"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/customers/credits": {
       "post": {
         "operationId": "adjustCredits",
         "summary": "Add or consume credits",
-        "description": "Add or consume credits. Never below zero, each key counts once.",
+        "description": "Add or consume credits. Never below zero, each key counts once. Added credits with expires_at lapse if unspent.",
         "tags": [
           "Customers"
         ],
@@ -3543,6 +4056,11 @@
                   },
                   "note": {
                     "type": "string"
+                  },
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Only for added credits: what is not spent by then lapses (booked as expired)"
                   }
                 }
               }
@@ -3661,8 +4179,8 @@
     "/customers/grant": {
       "post": {
         "operationId": "grantEntitlement",
-        "summary": "Give an entitlement for free",
-        "description": "Give an entitlement for free.",
+        "summary": "Give a feature for free",
+        "description": "Give a feature for free. A future starts_at unlocks it then; days or expires_at end it, neither means until revoked.",
         "tags": [
           "Customers"
         ],
@@ -3716,6 +4234,16 @@
                     "minimum": 1,
                     "maximum": 36500
                   },
+                  "starts_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Start. Default now; a future start unlocks the entitlement then"
+                  },
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "End, instead of days. Leave out both for until revoked"
+                  },
                   "note": {
                     "type": "string"
                   }
@@ -3734,6 +4262,184 @@
               "maxLength": 255
             },
             "description": "Any unique string; a retry with the same key and body never acts twice."
+          }
+        ]
+      }
+    },
+    "/customers/grants/revoke": {
+      "post": {
+        "operationId": "revokeGrant",
+        "summary": "Revoke one manual or referral grant",
+        "description": "Revoke one manual or referral grant.",
+        "tags": [
+          "Customers"
+        ],
+        "security": [
+          {
+            "secretKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Engine routes answer { result: … }; list routes answer the rows."
+                }
+              }
+            }
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-billstrato-permission": "customer:own:update",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "grant_uuid"
+                ],
+                "properties": {
+                  "grant_uuid": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "The grant (id from /customers/grants)"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "Why, shown in the history (60 characters)"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/customers/grants/update": {
+      "post": {
+        "operationId": "updateGrant",
+        "summary": "Change the end or note of one manual or referral grant",
+        "description": "Change the end or note of one manual or referral grant. An end in the past ends it now.",
+        "tags": [
+          "Customers"
+        ],
+        "security": [
+          {
+            "secretKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Engine routes answer { result: … }; list routes answer the rows."
+                }
+              }
+            }
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-billstrato-permission": "customer:own:update",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "grant_uuid"
+                ],
+                "properties": {
+                  "grant_uuid": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "The grant (id from /customers/grants)"
+                  },
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "New end. In the past: the grant ends now"
+                  },
+                  "until_revoked": {
+                    "type": "boolean",
+                    "description": "No end: the grant lasts until it is revoked"
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Free text for your team, shown in the console"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/customers/grants": {
+      "get": {
+        "operationId": "listCustomerGrants",
+        "summary": "Grants, comps, credit grants and expiring credits of one customer, each with its status",
+        "description": "Grants, comps, credit grants and expiring credits of one customer, each with its status.",
+        "tags": [
+          "Customers"
+        ],
+        "security": [
+          {
+            "secretKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Engine routes answer { result: … }; list routes answer the rows."
+                }
+              }
+            }
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-billstrato-permission": "customer:own:read",
+        "parameters": [
+          {
+            "name": "app_user_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
           }
         ]
       }
@@ -3788,8 +4494,8 @@
     "/customers/revoke": {
       "post": {
         "operationId": "revokeEntitlement",
-        "summary": "Revoke manual grants",
-        "description": "Revoke manual grants.",
+        "summary": "Revoke all manual grants of one entitlement",
+        "description": "Revoke all manual grants of one entitlement.",
         "tags": [
           "Customers"
         ],
@@ -4518,7 +5224,7 @@
       "get": {
         "operationId": "getImport",
         "summary": "Progress, counts per outcome and the report of rows that did not go through",
-        "description": "Progress, counts per outcome and the report of rows that did not go through.",
+        "description": "Progress, counts per outcome and the report of rows that did not go through. progress has customers_checked, customers_with_purchases, api_calls, rate_limited(_seconds), pages, elapsed_seconds, customers_per_min, calls_per_second and, where a total is known, estimate_seconds.",
         "tags": [
           "Project and analytics"
         ],
@@ -4599,7 +5305,7 @@
       "post": {
         "operationId": "startImport",
         "summary": "Import customers and purchases",
-        "description": "Import customers and purchases. source is revenuecat_csv, revenuecat_api, stripe, app_store, play_store or csv; options takes stripe_match and revenuecat_project_id. Store ids are looked up at Apple, Google and Stripe; only their answer unlocks anything. Webhooks stay quiet unless send_events. See Switching to Billstrato.",
+        "description": "Import customers and purchases. source is revenuecat_csv, revenuecat_api, stripe, app_store, play_store or csv; options takes stripe_match, revenuecat_project_id and, for a revenuecat_api dry run only, preview_customers (check only the first N customers). Store ids are looked up at Apple, Google and Stripe; only their answer unlocks anything. Webhooks stay quiet unless send_events. See Switching to Billstrato.",
         "tags": [
           "Project and analytics"
         ],
@@ -4671,7 +5377,7 @@
                     "description": "Store ids for app_store (original transaction ids) and play_store (purchase tokens, optionally product_id:token)"
                   },
                   "options": {
-                    "description": "JSON. Source options, see docs/api (for example the Stripe mapping rule or the RevenueCat project id)"
+                    "description": "JSON. Source options, see docs/api (for example the Stripe mapping rule, the RevenueCat project id, or preview_customers to check only the first N RevenueCat customers in a dry run)"
                   },
                   "api_key": {
                     "type": "string",
@@ -5228,8 +5934,8 @@
     "/subscriptions/change": {
       "post": {
         "operationId": "changeSubscription",
-        "summary": "Move to another price",
-        "description": "Move to another price.",
+        "summary": "Move to another price, now (default) or with effective period_end when the paid period ends (shown as pending_price_id until then; the current price drops a scheduled change)",
+        "description": "Move to another price, now (default) or with effective period_end when the paid period ends (shown as pending_price_id until then; the current price drops a scheduled change). PayPal answers with approval_url: the customer agrees on PayPal and the plan starts with the next billing cycle.",
         "tags": [
           "Checkout and subscriptions"
         ],
@@ -5284,6 +5990,14 @@
                       "prorate",
                       "none"
                     ]
+                  },
+                  "effective": {
+                    "type": "string",
+                    "enum": [
+                      "now",
+                      "period_end"
+                    ],
+                    "description": "now (default) changes at once; period_end switches when the paid period ends. Changing to the current price drops a scheduled change."
                   }
                 }
               }

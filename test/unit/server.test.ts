@@ -55,7 +55,31 @@ describe("the MCP server", () => {
   it("lists its tools", async () => {
     const { client } = await connect({});
     const names = (await client.listTools()).tools.map((t) => t.name).sort();
-    expect(names).toEqual(["adjust_credits", "create_checkout_link", "generate_integration_plan", "get_atlas", "get_customer", "get_project", "list_catalog", "search_docs", "simulate_scenario", "upsert_entitlement", "upsert_offering", "upsert_product", "verify_webhook_signature"]);
+    expect(names).toEqual([
+      "adjust_credits",
+      "create_checkout_link",
+      "create_comp",
+      "create_credit_grant",
+      "generate_integration_plan",
+      "get_atlas",
+      "get_customer",
+      "get_project",
+      "grant_entitlement",
+      "list_catalog",
+      "list_customer_grants",
+      "revoke_comp",
+      "revoke_credit_grant",
+      "revoke_grant",
+      "search_docs",
+      "simulate_scenario",
+      "update_comp",
+      "update_credit_grant",
+      "update_grant",
+      "upsert_entitlement",
+      "upsert_offering",
+      "upsert_product",
+      "verify_webhook_signature",
+    ]);
   });
 
   it("answers docs questions without a key", async () => {
@@ -88,6 +112,18 @@ describe("the MCP server", () => {
     expect(w.text).toContain('confirm: "production"');
     expect((await call("simulate_scenario", { scenario: "renewal" })).text).toContain("sandbox key");
     expect((await call("adjust_credits", { app_user_id: "u", entitlement: "coins", amount: 5 })).text).toContain("sandbox key");
+    expect((await call("grant_entitlement", { app_user_id: "u", entitlement: "pro" })).text).toContain("sandbox key");
+    expect((await call("create_comp", { app_user_id: "u", product: "pro" })).text).toContain("sandbox key");
+    expect((await call("create_credit_grant", { app_user_id: "u", entitlement: "coins", amount: 5 })).text).toContain("sandbox key");
+    expect((await call("revoke_credit_grant", { credit_grant_uuid: "00000000-0000-0000-0000-000000000001" })).text).toContain("sandbox key");
+  });
+
+  it("checks grant inputs before calling the API", async () => {
+    const { call } = await connect({ BILLSTRATO_SECRET_KEY: "sk_test_x", BILLSTRATO_API_URL: "http://127.0.0.1:9/api/v1" });
+    expect((await call("create_comp", { app_user_id: "u" })).text).toContain("product");
+    expect((await call("grant_entitlement", { app_user_id: "u", entitlement: "pro", expires_at: "next week" })).isError).toBe(true);
+    expect((await call("create_credit_grant", { app_user_id: "u", entitlement: "coins", amount: 5, expires_after: "soon" })).isError).toBe(true);
+    expect((await call("adjust_credits", { app_user_id: "u", entitlement: "coins", amount: -5, expires_at: "2027-01-01T00:00:00Z" })).text).toContain("positive");
   });
 
   it("verifies webhook signatures", async () => {

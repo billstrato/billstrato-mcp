@@ -85,16 +85,22 @@
       "note": null
     },
     {
+      "type": "credits.expired",
+      "when": "Credits that were given with an expiry lapsed unspent",
+      "data": "customer, entitlement, delta (negative), balance, reason (expired), lot_id (the booking that lapsed)",
+      "note": "Credits given with an expiry lapsed unspent. Never below zero; spending always takes the credits that lapse first."
+    },
+    {
       "type": "credits.granted",
       "when": "Credits were added",
-      "data": "customer, entitlement, delta, balance, reason",
+      "data": "customer, entitlement, delta, balance, reason; expires_at when the booking lapses; grant_id (the comp or credit grant) when reason is grant",
       "note": null
     },
     {
       "type": "customer.entitlements_changed",
       "when": "What the customer may use changed. Listen to this if you listen to only one event.",
       "data": "customer, active[], granted[], revoked[]",
-      "note": "The one event to listen to: the full list of what the customer may use now."
+      "note": "The one event to listen to: the full list of what the customer may use now. Also sent within a minute when a scheduled grant or comp starts or one ends by time."
     },
     {
       "type": "customer.erased",
@@ -281,6 +287,18 @@
       "when": "Auto-renew is off, access continues until the period ends",
       "data": "customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …}",
       "note": null
+    },
+    {
+      "type": "subscription.change_canceled",
+      "when": "The plan change scheduled for the end of the period was dropped; the subscription renews as it is",
+      "data": "customer, subscription {…, price_id, pending_price_id, pending_external_product_id, pending_change_at}",
+      "note": "change_scheduled: a plan change waits for the end of the period (POST /subscriptions/change with effective period_end, the manage link's plan page, or a store downgrade). change_canceled: it was dropped. When it happens, subscription.product_changed follows."
+    },
+    {
+      "type": "subscription.change_scheduled",
+      "when": "A plan change waits for the end of the period (pending_price_id, pending_change_at)",
+      "data": "customer, subscription {…, price_id, pending_price_id, pending_external_product_id, pending_change_at}",
+      "note": "change_scheduled: a plan change waits for the end of the period (POST /subscriptions/change with effective period_end, the manage link's plan page, or a store downgrade). change_canceled: it was dropped. When it happens, subscription.product_changed follows."
     },
     {
       "type": "subscription.duplicate",
@@ -2631,8 +2649,16 @@
       "statuses": [
         402
       ],
-      "message": "The last Billstrato invoice could not be charged. Update the payment method on the Billing page to change production. Your customers are not affected.",
-      "what_to_do": "Update the payment method on the Billing page; production changes are blocked until the invoice is paid."
+      "message": "The last Billstrato invoice is not paid. Update the payment method or pay the invoice on the Billing page to change production. Your customers are not affected.",
+      "what_to_do": "Update the payment method or pay the overdue invoice on the Billing page; production changes are blocked until it is paid."
+    },
+    {
+      "code": "billstrato.billing_payment_method_missing",
+      "statuses": [
+        402
+      ],
+      "message": "Billstrato fees are waiting because no payment method is on file. Add one on the Billing page to change production. Your customers are not affected.",
+      "what_to_do": "Billstrato fees are waiting because no payment method is on file. Add one on the Billing page; production changes are blocked until then."
     },
     {
       "code": "billstrato.billing_provider_error",
@@ -2648,7 +2674,7 @@
         402
       ],
       "message": "Add a payment method for the Billstrato fee on the Billing page before you go live. The sandbox stays free.",
-      "what_to_do": "Add a payment method on the Billing page before going live. The sandbox stays free."
+      "what_to_do": "Add a payment method on the Billing page before going live. The sandbox stays free, and so does a workspace on a free plan (0 %) that owes nothing."
     },
     {
       "code": "billstrato.brand_asset_not_found",
@@ -2667,12 +2693,60 @@
       "what_to_do": "This subscription can only be canceled at the provider named in the message (App Store, Google Play). Send the customer there with the manage link."
     },
     {
+      "code": "billstrato.change_at_provider",
+      "statuses": [
+        409
+      ],
+      "message": "Change this plan at …",
+      "what_to_do": "This subscription's plan is changed at its provider (PayPal, App Store, Google Play), not from the manage link. Send the customer there."
+    },
+    {
+      "code": "billstrato.change_not_offered",
+      "statuses": [
+        409
+      ],
+      "message": "This plan cannot be chosen here",
+      "what_to_do": "The manage link only offers cheaper plans of the same family, from the end of the period. Upgrades go through the app or a checkout."
+    },
+    {
+      "code": "billstrato.change_scheduled",
+      "statuses": [
+        409
+      ],
+      "message": "A plan change is scheduled for the end of the period. Drop it first (change to the current price), then try again",
+      "what_to_do": "A plan change waits for the end of the period, and pausing or giving free days would move that period. Drop the change first (POST /subscriptions/change with the current price and effective period_end), then pause or extend."
+    },
+    {
+      "code": "billstrato.checkout_in_progress",
+      "statuses": [
+        409
+      ],
+      "message": "Another checkout for this customer is being created. Try again in a moment.",
+      "what_to_do": "Another checkout for the same customer took longer than 30 seconds to open. Retry; an identical request then gets the open checkout back."
+    },
+    {
       "code": "billstrato.closure_pending",
       "statuses": [
         409
       ],
       "message": "A closure is already scheduled. Cancel it first to start again",
       "what_to_do": "Cancel the scheduled workspace closure before requesting a new one."
+    },
+    {
+      "code": "billstrato.comp_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "comp not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.comp_revoked",
+      "statuses": [
+        409
+      ],
+      "message": "The comp was revoked. Create a new one.",
+      "what_to_do": "The comp was revoked and cannot be changed. Create a new comp."
     },
     {
       "code": "billstrato.confirm_mismatch",
@@ -2715,6 +2789,22 @@
       "what_to_do": "The provider refused the credentials: check key, mode (test or live) and permissions."
     },
     {
+      "code": "billstrato.credit_grant_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "credit grant not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.credit_grant_revoked",
+      "statuses": [
+        409
+      ],
+      "message": "The credit grant was revoked. Create a new one.",
+      "what_to_do": "The credit grant was revoked and cannot be changed. Create a new credit grant."
+    },
+    {
       "code": "billstrato.csv_required",
       "statuses": [
         400
@@ -2735,8 +2825,8 @@
       "statuses": [
         409
       ],
-      "message": "This customer already redeemed this offer",
-      "what_to_do": "Each customer redeems an offer once."
+      "message": "This customer has already used this code",
+      "what_to_do": "The customer has used this code as often as max_per_customer allows (open checkouts count until they expire), or already redeemed this store offer. Check out without the code."
     },
     {
       "code": "billstrato.discount_currency",
@@ -2745,6 +2835,14 @@
       ],
       "message": "This code is for …",
       "what_to_do": "Use the code with the currency it was made for."
+    },
+    {
+      "code": "billstrato.discount_first_purchase_only",
+      "statuses": [
+        409
+      ],
+      "message": "This code is for a first purchase only",
+      "what_to_do": "The code is for customers who never paid in this project. Check out without the code."
     },
     {
       "code": "billstrato.discount_not_applicable",
@@ -2874,6 +2972,30 @@
       ],
       "message": "event not found",
       "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.grant_not_editable",
+      "statuses": [
+        409
+      ],
+      "message": "This grant belongs to a comp (…). Change or revoke the comp.",
+      "what_to_do": "Only manual and referral grants are changed one by one. Change or revoke the comp, subscription or order the grant comes from."
+    },
+    {
+      "code": "billstrato.grant_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "grant not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.grant_revoked",
+      "statuses": [
+        409
+      ],
+      "message": "The grant was revoked. Create a new one.",
+      "what_to_do": "The grant was revoked and cannot be changed. Create a new grant."
     },
     {
       "code": "billstrato.icon_not_square",
@@ -3044,6 +3166,14 @@
       "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
     },
     {
+      "code": "billstrato.invalid_days_until_due",
+      "statuses": [
+        400
+      ],
+      "message": "days_until_due is between 1 and 90",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
       "code": "billstrato.invalid_discount",
       "statuses": [
         400
@@ -3080,7 +3210,7 @@
       "statuses": [
         400
       ],
-      "message": "The event is not JSON",
+      "message": "The event is not a Stripe event",
       "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
     },
     {
@@ -3096,7 +3226,15 @@
       "statuses": [
         400
       ],
-      "message": "expires_at is the expiration date of the codes and must lie in the future",
+      "message": "A one-time grant has no period: use a length like 30d or expires_at",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_fee",
+      "statuses": [
+        400
+      ],
+      "message": "fee_bps is between 0 and 10000",
       "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
     },
     {
@@ -3164,6 +3302,22 @@
       "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
     },
     {
+      "code": "billstrato.invalid_minimum",
+      "statuses": [
+        400
+      ],
+      "message": "min_invoice_minor is between 0 and 100000000",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
+      "code": "billstrato.invalid_mode",
+      "statuses": [
+        400
+      ],
+      "message": "mode is add or top_up",
+      "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
+    },
+    {
       "code": "billstrato.invalid_month",
       "statuses": [
         400
@@ -3216,7 +3370,7 @@
       "statuses": [
         400
       ],
-      "message": "from and to are days (YYYY-MM-DD), at most one year apart",
+      "message": "starts_at is too far in the future",
       "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
     },
     {
@@ -3521,7 +3675,7 @@
       "statuses": [
         400
       ],
-      "message": "… is not a credit balance",
+      "message": "… is not a credit balance. Grant it with /customers/grant.",
       "what_to_do": "Use an entitlement of kind credits."
     },
     {
@@ -3554,7 +3708,7 @@
         400
       ],
       "message": "Give customers at least 30 days notice",
-      "what_to_do": "Pick an effective date at least 30 days ahead."
+      "what_to_do": "Pick a later effective date: a new sub-processor needs 30 days of notice, a fee increase six weeks (terms § 8)."
     },
     {
       "code": "billstrato.objection_not_found",
@@ -3621,6 +3775,14 @@
       "what_to_do": "The provider sent a body over the limit; nothing to do on your side."
     },
     {
+      "code": "billstrato.platform_terms_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "platform terms not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
       "code": "billstrato.price_archived",
       "statuses": [
         409
@@ -3633,8 +3795,8 @@
       "statuses": [
         400
       ],
-      "message": "The new price must have the same currency and billing period",
-      "what_to_do": "Migrate only between prices with the same currency and billing period."
+      "message": "The price belongs to …, not …",
+      "what_to_do": "Migrations: choose a new price with the same currency and billing period. Comps: the price_uuid must belong to the product you name, or send only one of them."
     },
     {
       "code": "billstrato.price_not_found",
@@ -3653,6 +3815,14 @@
       "what_to_do": "Clients can only buy catalog prices; create the price in the catalog."
     },
     {
+      "code": "billstrato.product_grants_nothing",
+      "statuses": [
+        400
+      ],
+      "message": "… unlocks no entitlement. Add entitlements to the product first.",
+      "what_to_do": "Add entitlements to the product before giving it as a comp."
+    },
+    {
       "code": "billstrato.product_kind_fixed",
       "statuses": [
         409
@@ -3667,6 +3837,14 @@
       ],
       "message": "product not found",
       "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.product_required",
+      "statuses": [
+        400
+      ],
+      "message": "Name the product (identifier) or one of its prices (price_uuid)",
+      "what_to_do": "Name the product (identifier) or one of its prices (price_uuid)."
     },
     {
       "code": "billstrato.project_archived",
@@ -3889,7 +4067,7 @@
       "statuses": [
         409
       ],
-      "message": "An ended subscription cannot be resumed; start a new one",
+      "message": "The subscription has ended; start a new one",
       "what_to_do": "The subscription has ended and cannot be resumed. Start a new subscription with a checkout (or a new scenario in the sandbox)."
     },
     {
@@ -3899,6 +4077,22 @@
       ],
       "message": "subscription not found",
       "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
+      "code": "billstrato.subscription_not_renewing",
+      "statuses": [
+        409
+      ],
+      "message": "The subscription ends with this period. Resume it before scheduling a plan change",
+      "what_to_do": "The subscription is canceled at the end of the period, so there is no next period to change. Resume it first, or change the plan now."
+    },
+    {
+      "code": "billstrato.terms_in_effect",
+      "statuses": [
+        409
+      ],
+      "message": "This change is in effect and stays as it is. Schedule a new change instead",
+      "what_to_do": "Platform admins: this fee change is already in effect and stays as it is. Schedule a new change instead."
     },
     {
       "code": "billstrato.too_many_domains",
@@ -3969,8 +4163,16 @@
       "statuses": [
         400
       ],
-      "message": "… is a credit balance. Use the credits endpoint.",
-      "what_to_do": "Book credits with POST /customers/credits, not with grants."
+      "message": "… is a credit balance. Use the credits endpoint or a credit grant.",
+      "what_to_do": "Book credits with POST /customers/credits or a credit grant (POST /customers/credit_grants/create), not with /customers/grant."
+    },
+    {
+      "code": "billstrato.valid_from_in_past",
+      "statuses": [
+        400
+      ],
+      "message": "A change applies from now on. Bookings already made keep the share of their day; a past date would not change them",
+      "what_to_do": "Platform admins: a fee change applies from now on. Choose today or a later day."
     },
     {
       "code": "billstrato.vault_error",
@@ -4060,6 +4262,7 @@
         "cancel": false,
         "catalog_import": true,
         "catalog_sync": false,
+        "change_at_period_end": false,
         "change_plan": false,
         "checkout": false,
         "discounts": false,
@@ -4082,6 +4285,7 @@
         "Products and prices are created in App Store Connect, then imported or mapped.",
         "Only Apple and the customer can refund or cancel.",
         "Price increases need the customer's consent in the App Store.",
+        "Plan changes happen in the app; Apple moves downgrades to the next renewal and Billstrato shows them as pending.",
         "Promotion codes work as Apple offer codes or signed promotional offers only (App Review 3.1.1)."
       ]
     },
@@ -4091,6 +4295,7 @@
         "cancel": false,
         "catalog_import": false,
         "catalog_sync": false,
+        "change_at_period_end": false,
         "change_plan": false,
         "checkout": true,
         "discounts": false,
@@ -4122,6 +4327,7 @@
         "cancel": true,
         "catalog_import": false,
         "catalog_sync": false,
+        "change_at_period_end": true,
         "change_plan": true,
         "checkout": true,
         "discounts": false,
@@ -4162,6 +4368,7 @@
         "cancel": true,
         "catalog_import": false,
         "catalog_sync": true,
+        "change_at_period_end": true,
         "change_plan": true,
         "checkout": true,
         "discounts": false,
@@ -4184,7 +4391,8 @@
       "name": "PayPal",
       "limits": [
         "No promotion codes on subscriptions.",
-        "Whole amounts only in HUF, TWD and JPY."
+        "Whole amounts only in HUF, TWD and JPY.",
+        "A plan change starts with the next billing cycle and only after the customer approves it on PayPal (approval_url)."
       ]
     },
     {
@@ -4193,6 +4401,7 @@
         "cancel": true,
         "catalog_import": true,
         "catalog_sync": true,
+        "change_at_period_end": false,
         "change_plan": false,
         "checkout": false,
         "discounts": false,
@@ -4222,6 +4431,7 @@
         "cancel": true,
         "catalog_import": true,
         "catalog_sync": true,
+        "change_at_period_end": true,
         "change_plan": true,
         "checkout": true,
         "discounts": true,
@@ -4252,7 +4462,8 @@
       "name": "Stripe",
       "limits": [
         "Disputes on subscription charges are booked but do not end access by themselves.",
-        "Renewals that need 3-D Secure raise subscription.action_required."
+        "Renewals that need 3-D Secure raise subscription.action_required.",
+        "A plan change at the end of the period is a subscription schedule; canceling or changing now releases it."
       ]
     }
   ],
@@ -4269,6 +4480,7 @@
     "pause": "Pause collection",
     "extend": "Give free days",
     "change_plan": "Change plan",
+    "change_at_period_end": "Change plan at the end of the paid period",
     "family_sharing": "Family Sharing",
     "auto_webhook": "Billstrato registers the provider webhook for you",
     "inline_prices": "Amounts sent with each checkout (no catalog at the provider)"
@@ -4493,6 +4705,40 @@
       ]
     },
     {
+      "title": "Expiring credits",
+      "what": "Credits booked with an expiry (POST /customers/credits with expires_at, or a credit grant with expires_after or expires_at) are spent first, earliest expiry first; credits without expiry last. What is unspent lapses as an expired booking before any balance check, so it cannot be spent, and a lapse never takes a balance below zero.",
+      "events": [
+        "credits.expired"
+      ],
+      "doc": "concepts"
+    },
+    {
+      "title": "Grants with dates",
+      "what": "A grant can start in the future and end on a date or with its revocation; one manual or referral grant can be changed or revoked on its own. Access is computed at every read, so starts and ends take effect on time; the worker only announces them within a minute.",
+      "events": [
+        "customer.entitlements_changed"
+      ],
+      "doc": "concepts"
+    },
+    {
+      "title": "Comps",
+      "what": "A catalog product for free: its features as one grant group and its credits refilled each period (the price's billing interval, else one month, UTC from starts_at; a period from the 31st ends on the last day of a shorter month). No transaction, fee or MRR. Never a double refill: while an active or trialing subscription refills the same balance, the comp skips it. After downtime only the current period is booked.",
+      "events": [
+        "customer.entitlements_changed",
+        "credits.granted"
+      ],
+      "doc": "concepts"
+    },
+    {
+      "title": "Credit grants",
+      "what": "Credits once or every day, week, month or year, mode add (books the amount) or top_up (raises the balance to the amount, never lowers it). Each period is booked once; after downtime add books every missed period (at most the latest 31), top_up only the current one. A start in the past books the current period only, and a booking that would already have lapsed is skipped.",
+      "events": [
+        "credits.granted",
+        "credits.expired"
+      ],
+      "doc": "concepts"
+    },
+    {
       "title": "GDPR erasure",
       "what": "Erase stops renewals at the provider first, then removes personal data; bookings stay without personal data.",
       "events": [
@@ -4523,7 +4769,7 @@
     }
   ],
   "timing": {
-    "inbound_attempts": 8,
+    "inbound_attempts": 13,
     "catalog_sync_attempts": 6,
     "inbound_payload_days": 30,
     "renewal_leeway_hours": 6

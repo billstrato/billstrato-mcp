@@ -1,7 +1,10 @@
 # A tag vX.Y.Z publishes @billstrato/mcp to npm with provenance (npm trusted publishing, OIDC).
+# The Billstrato monorepo creates the tag after a deploy (its scripts/sync_sdk.sh --release),
+# right after the @billstrato/sdk release this version depends on.
 # One-time setup on npmjs.com: package settings -> Trusted publisher -> GitHub Actions,
 # organization "billstrato", repository "billstrato-mcp", workflow "release.yml".
 # npm only allows this for a package that exists: publish 0.1.0 once by hand (npm publish --access public).
+# A version that is on npm already is skipped, so the workflow can run again.
 name: release
 on:
   push:
@@ -22,6 +25,19 @@ jobs:
         run: npm install -g npm@latest
       - name: The tag matches the version
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - name: Already on npm?
+        id: published
+        run: |
+          if npm view "@billstrato/mcp@${GITHUB_REF_NAME#v}" version >/dev/null 2>&1; then echo "yes=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Wait for the @billstrato/sdk this version needs
+        run: |
+          range="$(node -p "require('./package.json').dependencies['@billstrato/sdk']")"
+          for i in $(seq 1 40); do
+            [ -n "$(npm view "@billstrato/sdk@$range" version 2>/dev/null)" ] && exit 0
+            echo "@billstrato/sdk@$range is not on npm yet, waiting"; sleep 30
+          done
+          echo "::error::@billstrato/sdk@$range did not appear on npm (did the billstrato-js release fail?)"; exit 1
       - run: npm install --no-audit --no-fund
       - run: npm run typecheck && npm test && npm run build
-      - run: npm publish --provenance --access public
+      - if: steps.published.outputs.yes != 'true'
+        run: npm publish --provenance --access public

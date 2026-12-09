@@ -4,7 +4,8 @@
 //
 //   node scripts/bundle-docs.mjs
 //
-// It bundles website/src/agent/build.ts with the website's esbuild and runs it.
+// It bundles website/src/agent/build.ts with esbuild (a devDependency of this
+// package; npm install here first) and runs it.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
@@ -12,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const website = resolve(here, "../../../website");
-const esbuild = createRequire(resolve(website, "package.json"))("esbuild");
+const esbuild = createRequire(import.meta.url)("esbuild");
 const out = resolve(here, "../data");
 const tmp = resolve(here, "../.bundle-docs.mjs");
 
