@@ -669,6 +669,7 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 | `billstrato.discount_not_found` | 404 | discount not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.discount_not_synced` | 409 | The code is still being created at Stripe. Try again in a moment. | Retry in a few seconds: Stripe is still creating the coupon. |
 | `billstrato.discount_not_valid` | 409 | This code is no longer valid | The code expired, was archived or reached its limit. |
+| `billstrato.discount_value_fixed` | 409 | The code … already exists with another value, duration or product. What a code is worth cannot change: create a new code and archive this one. | A code keeps its type, percentage or amount, currency, duration and product. Create a new code and archive this one. Sending the same value again, or another name, limit or expiry, is fine. |
 | `billstrato.domain_not_found` | 404 | domain not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.domain_not_verified` | 409 | The TXT record was not found yet. DNS changes can take a few minutes. | Publish the TXT record shown in the console and verify again after a few minutes. |
 | `billstrato.dpa_required` | 403 | Accept the data processing agreement of your workspace first | A workspace admin accepts the data processing agreement in the console first. |
@@ -1331,6 +1332,12 @@ Use the names of the provider that will handle the payment.
 
 Klarna with your own contract uses the provider `klarna` and is for one-time payments. Klarna for subscriptions goes through Stripe or Mollie.
 
+## Promotion codes
+
+Create a code in the console (Catalog → Discounts) or with `POST /catalog/discounts/upsert`, and pass it as `discount_code`. Sending the same code again on every deploy is fine: the name, `max_redemptions`, `max_per_customer`, `first_purchase_only` and `expires_at` follow what you send, and an archived code works again.
+
+What a code is worth cannot change, because buyers were promised it and coupons at Stripe are fixed too. An upsert with another type, percentage or amount, currency, duration or product answers `409 discount_value_fixed` and changes nothing. Create a new code, then stop the old one with `POST /catalog/discounts/archive`.
+
 ## Delayed money
 
 SEPA, bank transfer and some Klarna payments settle later. The checkout becomes `processing`, the order stays `pending` and unlocks nothing. When the money arrives you get `payment.succeeded` and `customer.entitlements_changed`. If it bounces, `payment.failed`.
@@ -1871,7 +1878,7 @@ Writes are declarative. Send them on every deploy.
 - `POST /catalog/entitlements/delete`: Delete an unused entitlement. Fields: identifier (? = optional).
 - `POST /catalog/offerings/upsert`: Create or update an offering. Fields: identifier, name, packages, is_default?, metadata? (? = optional).
 - `POST /catalog/offerings/delete`: Delete an offering. Fields: identifier (? = optional).
-- `POST /catalog/discounts/upsert`: Create a promotion code. Fields: code, name, discount_type, percent_bps?, amount_minor?, currency?, duration?, duration_months?, product_identifier?, max_redemptions?, expires_at?, max_per_customer?, first_purchase_only? (? = optional).
+- `POST /catalog/discounts/upsert`: Create a promotion code, or change its name, limits and expiry. Its value (type, percentage or amount, duration, product) is fixed: another one answers 409 discount_value_fixed. Fields: code, name, discount_type, percent_bps?, amount_minor?, currency?, duration?, duration_months?, product_identifier?, max_redemptions?, expires_at?, max_per_customer?, first_purchase_only? (? = optional).
 - `POST /catalog/discounts/archive`: Stop a promotion code. Fields: code (? = optional).
 - `POST /catalog/discounts/store_offers/upsert`: Link a promotion code to an App Store or Google Play offer. Fields: code, store, kind, store_product_id, offer_id?, base_plan_id?, reference_name?, custom_code?, active?, low_watermark?, batch_size?, batch_validity_days?, daily_issue_cap?, quarterly_budget? (? = optional).
 - `POST /catalog/discounts/store_offers/remove`: Stop applying a code in one store. Fields: code, store (? = optional).
@@ -2118,6 +2125,8 @@ The same calls exist in every server SDK (Dart servers use `request`):
 | Keep RevenueCat working while you switch | `Providers.SetForwarding` | `providers.set_forwarding` | `providers.setForwarding` |
 | Revenue, MRR, churn, cohorts | `Analytics.Report` | `analytics.report` | `analytics.report` |
 | CSV or DATEV export for your tax advisor | `Analytics.ExportBookings` + `Bytes()` | `analytics.export_bookings` + `export_bytes` | `analytics.exportBookings` + `exportBytes` |
+
+`GET /customers/info` and the client's customer info list `receipts`: the links to the receipt, the invoice and its PDF for every charge that has them. The same links are on `transactions` and in `payment.*` events. Erasing a customer answers `renewals_stopped` and `still_renewing`, each with the subscription's `id` and `provider`.
 
 Manage links now also carry `cancel_url`, `withdraw_url` and `change_url`: personal one-click pages for that customer. In apps, `getPriceChange` / `decidePriceChange` (TypeScript client, Dart) show and answer an opt-in price increase from the token in `consent_url`, and `syncAppStoreReceipt` unlocks StoreKit 1 receipts.
 

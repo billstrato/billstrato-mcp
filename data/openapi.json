@@ -595,8 +595,8 @@
     "/catalog/discounts/upsert": {
       "post": {
         "operationId": "upsertDiscount",
-        "summary": "Create a promotion code",
-        "description": "Create a promotion code.",
+        "summary": "Create a promotion code, or change its name, limits and expiry",
+        "description": "Create a promotion code, or change its name, limits and expiry. Its value (type, percentage or amount, duration, product) is fixed: another one answers 409 discount_value_fixed.",
         "tags": [
           "Catalog"
         ],

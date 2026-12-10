@@ -1,6 +1,6 @@
 {
   "name": "@billstrato/mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Billstrato MCP server: lets coding agents (Claude Code, Cursor, Codex, Windsurf) read the Billstrato docs and atlas, set up the catalog, look up customers and test billing in the sandbox.",
   "license": "MIT",
   "homepage": "https://billstrato.com/docs/agents",
@@ -26,7 +26,7 @@
     "prepublishOnly": "npm run build && npm test"
   },
   "dependencies": {
-    "@billstrato/sdk": "^0.1.0",
+    "@billstrato/sdk": "^0.1.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^3.25.76"
   },

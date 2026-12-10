@@ -2885,6 +2885,14 @@
       "what_to_do": "The code expired, was archived or reached its limit."
     },
     {
+      "code": "billstrato.discount_value_fixed",
+      "statuses": [
+        409
+      ],
+      "message": "The code … already exists with another value, duration or product. What a code is worth cannot change: create a new code and archive this one.",
+      "what_to_do": "A code keeps its type, percentage or amount, currency, duration and product. Create a new code and archive this one. Sending the same value again, or another name, limit or expiry, is fine."
+    },
+    {
       "code": "billstrato.domain_not_found",
       "statuses": [
         404
