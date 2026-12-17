@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getAtlas, searchDocs } from "./docs.js";
 import { FEATURES, STACKS, integrationPlan } from "./plans.js";
 
-export const VERSION = "0.1.1";
+export const VERSION = "0.1.2";
 
 export interface Env {
   BILLSTRATO_SECRET_KEY?: string;
@@ -135,15 +135,16 @@ export function createServer(env: Env = process.env as Env): McpServer {
     "upsert_product",
     {
       title: "Create or update a product",
-      description: "A product with prices that unlocks entitlements. Prices never change in place: a different amount becomes a new price, running subscriptions keep theirs. Mirrored to every connected provider that supports it.",
+      description: "A product with prices that unlocks entitlements. Prices never change in place: a different amount becomes a new price, running subscriptions keep theirs. Mirrored to every connected provider that supports it. requires_entitlement restricts who may buy it, e.g. credit top-ups for Pro only.",
       inputSchema: {
         identifier: z.string().regex(/^[a-z0-9_.-]{1,80}$/),
         name: z.string().min(1),
         kind: z.enum(["subscription", "non_consumable", "consumable", "physical"]),
         description: z.string().optional(),
-        entitlements: z.array(z.object({ identifier: z.string(), credits: z.number().int().optional(), credit_policy: z.enum(["accumulate", "reset"]).optional(), credit_interval: z.enum(["period", "month"]).optional() })).optional(),
+        entitlements: z.array(z.object({ identifier: z.string(), credits: z.number().int().optional(), credit_policy: z.enum(["accumulate", "reset", "reset_plan"]).optional().describe("What a refill does with the balance: accumulate adds to it (default), reset starts from zero with bought top-ups included, reset_plan takes back only what is left of the plan's own credits"), credit_interval: z.enum(["period", "month"]).optional() })).optional(),
         prices: z.array(z.object({ currency: z.string().length(3), amount_minor: z.number().int().min(0), interval: z.enum(["day", "week", "month", "year"]).optional(), interval_count: z.number().int().optional(), trial_days: z.number().int().optional(), nickname: z.string().optional() })).optional(),
         existing_owners: z.enum(["apply_now", "at_renewal", "keep"]).optional().describe("When the entitlements change and people own the product already"),
+        requires_entitlement: z.string().max(80).optional().describe('Only customers who hold this feature entitlement may buy the product, e.g. "pro" for a credit top-up; others get 409 entitlement_required_to_buy at the checkout. Omit to keep the current rule, "" to remove it. Do not set it on the product that grants the entitlement: new customers could not buy it.'),
         confirm: z.string().optional().describe('Only for production keys: "production" after the human agreed'),
       },
     },

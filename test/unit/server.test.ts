@@ -91,6 +91,20 @@ describe("the MCP server", () => {
     expect((await call("generate_integration_plan", { stack: "flutter", features: ["subscriptions"] })).text).toContain("BillstratoPurchases");
   });
 
+  it("explains products for some customers only", async () => {
+    const { call, client } = await connect({});
+    const tool = (await client.listTools()).tools.find((t) => t.name === "upsert_product");
+    expect(JSON.stringify(tool?.inputSchema)).toContain("requires_entitlement");
+    const plan = async (features: string[]) => (await call("generate_integration_plan", { stack: "node", features })).text;
+    expect(await plan(["subscriptions", "credits"])).toContain('requires_entitlement: "pro"');
+    expect(await plan(["subscriptions", "credits"])).toContain("reset_plan");
+    expect(JSON.stringify(tool?.inputSchema)).toContain("reset_plan");
+    expect(await plan(["credits"])).not.toContain("requires_entitlement");
+    const errors = JSON.parse((await call("get_atlas", { section: "errors", filter: "entitlement_required_to_buy" })).text);
+    expect(errors[0].statuses).toEqual([409]);
+    expect((await call("search_docs", { query: "requires_entitlement top-up Pro" })).text).toContain("requires_entitlement");
+  });
+
   it("asks for a key before touching the API", async () => {
     const { call } = await connect({});
     const r = await call("get_customer", { app_user_id: "u1" });

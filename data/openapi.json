@@ -1450,7 +1450,7 @@
       "post": {
         "operationId": "upsertProduct",
         "summary": "Create or update a product with prices and entitlements, then mirror it to every provider",
-        "description": "Create or update a product with prices and entitlements, then mirror it to every provider.",
+        "description": "Create or update a product with prices and entitlements, then mirror it to every provider. A credit entitlement takes credits, credit_interval and credit_policy: accumulate (default), reset (a refill clears the whole balance) or reset_plan (it takes back only the plan's own unused credits, bought ones stay). requires_entitlement lets only customers who hold that entitlement buy it, for example credit top-ups for Pro; omitted keeps the rule, an empty string removes it.",
         "tags": [
           "Catalog"
         ],
@@ -1521,7 +1521,7 @@
                     "type": "string"
                   },
                   "entitlements": {
-                    "description": "JSON. List of {identifier, credits, credit_policy (reset|accumulate), credit_interval (period|month)}"
+                    "description": "JSON. List of {identifier, credits, credit_policy (accumulate|reset|reset_plan), credit_interval (period|month)}"
                   },
                   "prices": {
                     "description": "JSON. List of {currency, amount_minor, interval, interval_count, trial_days, nickname}"
@@ -1545,6 +1545,11 @@
                   "remove_from_lifetime": {
                     "type": "boolean",
                     "description": "With apply_now: also take removed entitlements from one-time buyers. Off by default: they keep what they paid for."
+                  },
+                  "requires_entitlement": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "description": "Entitlement a customer must hold to buy this product, for example pro for a credit top-up. Empty removes the rule, omitted keeps it."
                   }
                 }
               }
@@ -1777,7 +1782,7 @@
       "get": {
         "operationId": "clientCatalog",
         "summary": "Offerings and prices for the paywall",
-        "description": "Offerings and prices for the paywall.",
+        "description": "Offerings and prices for the paywall. product.requires_entitlement names the entitlement a customer must hold to buy it, empty for everybody.",
         "tags": [
           "Client API"
         ],
@@ -1835,7 +1840,7 @@
       "post": {
         "operationId": "clientCheckout",
         "summary": "Start a hosted checkout for a catalog price",
-        "description": "Start a hosted checkout for a catalog price.",
+        "description": "Start a hosted checkout for a catalog price. 409 entitlement_required_to_buy when the product is only for customers with another entitlement.",
         "tags": [
           "Client API"
         ],
@@ -2425,6 +2430,51 @@
         ]
       }
     },
+    "/console_analytics/payment_methods": {
+      "get": {
+        "operationId": "getPaymentMethodSplit",
+        "summary": "What buyers paid with: charges per payment method and currency",
+        "description": "What buyers paid with: charges per payment method and currency.",
+        "tags": [
+          "Project and analytics"
+        ],
+        "security": [
+          {
+            "secretKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Engine routes answer { result: … }; list routes answer the rows."
+                }
+              }
+            }
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-billstrato-permission": "analytics:own:read",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
     "/console_analytics/providers": {
       "get": {
         "operationId": "getProviderSplit",
@@ -2520,6 +2570,51 @@
         "operationId": "getSubscriptionStats",
         "summary": "Active, trialing, at risk, churned",
         "description": "Active, trialing, at risk, churned.",
+        "tags": [
+          "Project and analytics"
+        ],
+        "security": [
+          {
+            "secretKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Engine routes answer { result: … }; list routes answer the rows."
+                }
+              }
+            }
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-billstrato-permission": "analytics:own:read",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/console_analytics/top_products": {
+      "get": {
+        "operationId": "getTopProducts",
+        "summary": "The five products with the highest net revenue per currency",
+        "description": "The five products with the highest net revenue per currency.",
         "tags": [
           "Project and analytics"
         ],
@@ -2906,6 +3001,51 @@
           },
           {
             "name": "entry_offset",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/console_commerce/top_customers": {
+      "get": {
+        "operationId": "getTopCustomers",
+        "summary": "The five customers with the highest net revenue per currency",
+        "description": "The five customers with the highest net revenue per currency. It names people, so it needs the right to read payments.",
+        "tags": [
+          "Project and analytics"
+        ],
+        "security": [
+          {
+            "secretKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Engine routes answer { result: … }; list routes answer the rows."
+                }
+              }
+            }
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-billstrato-permission": "commerce:own:list",
+        "parameters": [
+          {
+            "name": "days",
             "in": "query",
             "required": true,
             "schema": {

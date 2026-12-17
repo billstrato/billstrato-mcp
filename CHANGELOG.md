@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2 (2026-12-17)
+
+- `upsert_product`: `credit_policy` `reset_plan` keeps bought top-ups when the plan refills its credits.
+- `upsert_product` takes `requires_entitlement`: only customers who hold that entitlement may buy the product, e.g. credit top-ups for Pro. `generate_integration_plan` explains it when subscriptions and credits are sold together.
+
 ## 0.1.1 (2026-12-10)
 
 - Maintenance release.

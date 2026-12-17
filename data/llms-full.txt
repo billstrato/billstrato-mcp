@@ -226,12 +226,28 @@ A customer is identified by your own user id (`app_user_id`). Anonymous customer
 
 What a customer may use. Two kinds: **feature** (on or off, with an optional end) and **credits** (a balance that goes up and down; each booking has an idempotency key and counts once, never below zero). Check entitlements, not products: "may they use Pro?", not "did they buy the €9.99 monthly plan?". Then prices can change without changing code.
 
+### What a refill does with the balance
+
+A subscription can refill a credit balance every billing period, or every month on a yearly plan (`credit_interval`). `credit_policy` on the product's entitlement decides what happens to the credits that are still there. Set it in the console (Catalog → Products → *Unlocks*) or with `POST /catalog/products/upsert`.
+
+| `credit_policy` | At a refill | 100 a month, 500 bought, 50 used, then the refill |
+|---|---|---|
+| `reset_plan` | takes back what is left of the plan's own credits, then adds the new ones | 600 |
+| `reset` | clears the whole balance, bought top-ups included, then adds the new ones | 100 |
+| `accumulate` (default of the API) | adds the new ones | 650 |
+
+- **Plan credits are spent first** with `reset_plan`: whatever ends first goes first, bought credits last.
+- **Bought, given and referral credits** are not the plan's and stay with `reset_plan`. Credits with an expiry still lapse on their date.
+- **A refunded top-up** takes back the bought credits. If they were spent, the balance goes negative; `reset_plan` and `accumulate` keep that debt and the next refill pays it off, `reset` forgives it.
+- **Changing the policy** works from each customer's next refill, also for credits they already have. Owners you grandfathered with `existing_owners: keep` keep their old policy.
+- **Two plans at once**: with `reset_plan` each takes back its own credits. Credits of a plan that ended go with the next refill of another one.
+
 ### Access without payment
 
 A workspace admin (console) or your server (secret key) decides what a customer may use, independent of any payment. Four tools, all listed per customer by `GET /customers/grants`:
 
 - **Grant** (`POST /customers/grant`): one feature, from `starts_at` (default now, may lie in the future) until `expires_at`, for `days`, or until revoked. Change the end or revoke one grant with `/customers/grants/update` and `/customers/grants/revoke`. Status: `scheduled`, `active`, `expired` or `revoked`.
-- **Comp** (`POST /customers/comps/create`): a catalog product for free. Its features become one group of grants, its credits are refilled each period like a subscription (same amount, reset or accumulate). The period is the billing interval of the price you name, else one month. No money moves: no provider subscription, no transaction, no fee, no MRR. Revoking a comp ends all its features at once; credits already booked stay.
+- **Comp** (`POST /customers/comps/create`): a catalog product for free. Its features become one group of grants, its credits are refilled each period like a subscription (same amount, same credit policy). The period is the billing interval of the price you name, else one month. No money moves: no provider subscription, no transaction, no fee, no MRR. Revoking a comp ends all its features at once; credits already booked stay.
 - **Credit grant** (`POST /customers/credit_grants/create`): credits once or every day, week, month or year, until `ends_at` or revoked. Mode `add` books the amount each period; mode `top_up` raises the balance to the amount and never lowers it.
 - **Expiring credits**: `POST /customers/credits` with `expires_at`, or a credit grant with `expires_after` (`period`, or a length like `30d`, `2w`, `3m`, `1y`) or `expires_at`. What is unspent by then lapses.
 
@@ -245,7 +261,7 @@ The rules:
 
 ## Products
 
-A product unlocks entitlements. Kinds: `subscription` (renews until canceled), `non_consumable` (bought once, owned forever), `consumable` (adds credits, can be bought again), `physical` (shipped, the checkout asks for an address). Prices belong to a product and never change in place: a new amount is a new price, so running subscriptions keep theirs. An **offering** is the set of prices a paywall shows; change it any day without an app release.
+A product unlocks entitlements. Kinds: `subscription` (renews until canceled), `non_consumable` (bought once, owned forever), `consumable` (adds credits, can be bought again), `physical` (shipped, the checkout asks for an address). Prices belong to a product and never change in place: a new amount is a new price, so running subscriptions keep theirs. An **offering** is the set of prices a paywall shows; change it any day without an app release. With `requires_entitlement` only customers who already hold an entitlement may buy the product, for example credit top-ups for Pro; everyone else gets `409 entitlement_required_to_buy` (see [Checkout](https://billstrato.com/docs/checkout)).
 
 When a product unlocks something else later, `existing_owners` decides: `apply_now`, `at_renewal` or `keep`. Lifetime buyers never lose access unless you explicitly choose so. Moving subscribers to a new price is a price migration with at least 30 days notice; increases need consent.
 
@@ -659,6 +675,7 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 | `billstrato.credentials_rejected` | 422 |  | The provider refused the credentials: check key, mode (test or live) and permissions. |
 | `billstrato.credit_grant_not_found` | 404 | credit grant not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.credit_grant_revoked` | 409 | The credit grant was revoked. Create a new one. | The credit grant was revoked and cannot be changed. Create a new credit grant. |
+| `billstrato.credit_payout_not_found` | 404 | credit payout not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.csv_required` | 400 | Paste or upload the CSV file | Send the CSV content. |
 | `billstrato.customer_not_found` | 404 | customer not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.discount_already_used` | 409 | This customer has already used this code | The customer has used this code as often as max_per_customer allows (open checkouts count until they expire), or already redeemed this store offer. Check out without the code. |
@@ -676,10 +693,11 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 | `billstrato.duplicate_package` | 409 | Package identifiers must be unique in an offering | Give every package in an offering its own identifier. |
 | `billstrato.einvoice_not_found` | 404 | einvoice not found | This fee invoice has no e-invoice: it is not issued yet, or it went to a business outside the EU, where the PDF is the invoice. |
 | `billstrato.email_required` | 400 | Enter an e-mail address for the confirmation | Enter an e-mail address so the confirmation can be sent. |
-| `billstrato.entitlement_in_use` | 409 | The entitlement does not exist or is still in use | Remove the entitlement from every product first. |
+| `billstrato.entitlement_in_use` | 409 | The entitlement does not exist or is still in use | Remove the entitlement from every product first, also where it is the requires_entitlement of a purchase. |
 | `billstrato.entitlement_kind_fixed` | 409 | The kind of an entitlement cannot change | Create a new entitlement instead of changing its kind. |
 | `billstrato.entitlement_not_found` | 400, 404 | Entitlement … does not exist | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.entitlement_required` | 400 | Choose the entitlement the reward grants | Choose the entitlement the reward grants. |
+| `billstrato.entitlement_required_to_buy` | 409 | … is only for customers who have the entitlement … | The product is only for customers who hold an entitlement (requires_entitlement in the catalog). Offer what unlocks it, usually the subscription, and hide the product until then. |
 | `billstrato.event_not_found` | 404 | event not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.grant_not_editable` | 409 | This grant belongs to a comp (…). Change or revoke the comp. | Only manual and referral grants are changed one by one. Change or revoke the comp, subscription or order the grant comes from. |
 | `billstrato.grant_not_found` | 404 | grant not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
@@ -738,6 +756,7 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 | `billstrato.invalid_receipt` | 400 | The app receipt cannot be read | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_redirect_url` | 400 | Redirect URLs must use https or an app link | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_request` | 400 | Send subscription_uuid or order_uuid | Fix the field the message names and send again. Do not retry unchanged. |
+| `billstrato.invalid_required_entitlement` | 400 | … is a credit balance. Require a feature that is on or off, like pro | requires_entitlement needs a feature that is on or off, like pro. A credit balance cannot be required. |
 | `billstrato.invalid_return_url` | 400 | return_url must be an http(s) URL of at most … characters | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_scope` | 400 | data_scope is customers or platform | Fix the field the message names and send again. Do not retry unchanged. |
 | `billstrato.invalid_signature` | 400, 401 | The webhook signature is invalid | Fix the field the message names and send again. Do not retry unchanged. |
@@ -790,7 +809,7 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 | `billstrato.product_kind_fixed` | 409 | The kind of a product cannot change | Create a new product instead of changing its kind. |
 | `billstrato.product_not_found` | 404 | product not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.product_required` | 400 | Name the product (identifier) or one of its prices (price_uuid) | Name the product (identifier) or one of its prices (price_uuid). |
-| `billstrato.project_archived` | 403 | The project of this key is archived | Use a key of an active project. |
+| `billstrato.project_archived` | 403 | The project of this key is archived | Use a key of an active project. In the console an archived project only offers its records: look up, export, erase. |
 | `billstrato.project_not_found` | 404 | project not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.project_required` | 400 | project_uuid and environment are required | Send project_uuid and environment, or use a project-bound key. |
 | `billstrato.provider_cannot` | 409 | … is not available | The provider does not offer this action (see provider limits). Do it at the provider or choose another provider. |
@@ -911,6 +930,10 @@ Billstrato's checkout refuses a second renewing subscription for access the cust
 
 Events: `subscription.duplicate`, `order.duplicate`
 
+### Products for some customers only
+
+A product with requires_entitlement (a credit top-up for Pro) can only be bought by customers who hold that entitlement at that moment, from any source: subscription, trial, grace period, lifetime purchase, comp or grant. Checkouts from your server and from the client API, plan changes to the product, manage links and store offers follow the rule (409 entitlement_required_to_buy). It is checked when buying, not afterwards: renewals, price migrations and a payment for a checkout opened earlier go through. Apple and Google sell without asking, so apps read requires_entitlement from GET /client/catalog and hide the product; a store purchase that happens anyway is booked.
+
 ### Refunds
 
 Refunds end access for subscriptions when the merchant chooses revoke_access, always for refunded lifetime orders, and take back credits that were booked. Retrying a refund never refunds twice.
@@ -975,7 +998,7 @@ Events: `subscription.revoked`
 
 ### Credits
 
-Every booking has a key and counts once. Consumption never goes below zero, also under parallel requests. Yearly plans can refill monthly.
+Every booking has a key and counts once. Consumption never goes below zero, also under parallel requests. Yearly plans can refill monthly. At a refill credit_policy decides about what is left: accumulate keeps it, reset clears the whole balance with bought top-ups, reset_plan takes back only the plan's own unused credits, which are spent before bought ones.
 
 Events: `credits.granted`, `credits.consumed`, `credits.deducted`
 
@@ -1317,6 +1340,31 @@ Always the payment page of the provider, never a form of Billstrato: Stripe Chec
 
 All items share one currency. Subscriptions are bought one at a time and not mixed with one-time items.
 
+## Products for some customers only
+
+Sell credit top-ups to Pro customers, and let free users subscribe first: set `requires_entitlement` on the product, in the console (Catalog → Products → *Who can buy it*) or with the API.
+
+```bash
+curl https://api.billstrato.com/api/v1/catalog/products/upsert \
+  -H "Authorization: Bearer sk_live_..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "identifier": "coins_500", "name": "500 coins", "kind": "consumable",
+    "entitlements": [{ "identifier": "coins", "credits": 500 }],
+    "prices": [{ "currency": "EUR", "amount_minor": 499 }],
+    "requires_entitlement": "pro"
+  }'
+```
+
+A customer without `pro` gets `409 entitlement_required_to_buy`, from your server and from the client API alike, so hiding the button is a courtesy and not the lock. `GET /client/catalog` names the rule as `product.requires_entitlement`; the client SDKs answer it with `canBuy(package)`. Show the subscription when it is false.
+
+- **Any source counts**: a subscription (also in trial or grace period), a lifetime purchase, a comp, a grant. It is the same answer as `hasEntitlement("pro")`.
+- **Checked when buying, not afterwards.** Who cancels Pro keeps the credits they bought. A checkout page opened while Pro was active can still be paid until it expires after an hour. Renewals and price migrations are never stopped.
+- **Plan changes** to such a product follow the same rule, and manage links do not offer it.
+- **App Store and Google Play sell without asking.** Check `canBuy` before you start a store purchase. If someone buys anyway, the purchase is booked: they paid for it.
+- **Omit the field to keep the rule**, so an older deploy script cannot open the product to everybody. An empty string removes it.
+- **You decide whether bought credits survive a refill.** With `credit_policy` `reset_plan` the plan's refill takes back only its own unused credits, with `reset` it clears the whole balance, bought credits included. See [Core concepts](https://billstrato.com/docs/concepts).
+
 ## Payment methods
 
 Use the names of the provider that will handle the payment.
@@ -1502,6 +1550,10 @@ post("/api/v1/client/receipts/play_store", mapOf(
 ```
 
 Do not acknowledge or consume in the app. Billstrato does it **after** the unlock is stored, so a purchase is never consumed without its credits. Pending purchases (cash, bank) unlock when Google confirms them.
+
+## Products for some customers only
+
+A product with `requires_entitlement` (a credit top-up for Pro) is refused at Billstrato's checkout for everyone else, but Apple and Google sell without asking. Read `product.requires_entitlement` in `GET /client/catalog` and do not offer the product to a customer without that entitlement; in Flutter `customer.canBuy(package)` answers it. A purchase that happens anyway is booked, because the customer paid. Promotion codes and signed offers for such a product are only handed to customers who may buy it.
 
 ## Promotion codes in the apps
 
@@ -1868,7 +1920,7 @@ Base URL https://api.billstrato.com/api/v1. Server calls send `Authorization: Be
 
 Writes are declarative. Send them on every deploy.
 
-- `POST /catalog/products/upsert` (Idempotency-Key): Create or update a product with prices and entitlements, then mirror it to every provider. Fields: identifier, name, kind, description?, image_url?, tax_category?, entitlements?, prices?, metadata?, existing_owners?, notify?, remove_from_lifetime? (? = optional).
+- `POST /catalog/products/upsert` (Idempotency-Key): Create or update a product with prices and entitlements, then mirror it to every provider. A credit entitlement takes credits, credit_interval and credit_policy: accumulate (default), reset (a refill clears the whole balance) or reset_plan (it takes back only the plan's own unused credits, bought ones stay). requires_entitlement lets only customers who hold that entitlement buy it, for example credit top-ups for Pro; omitted keeps the rule, an empty string removes it. Fields: identifier, name, kind, description?, image_url?, tax_category?, entitlements?, prices?, metadata?, existing_owners?, notify?, remove_from_lifetime?, requires_entitlement? (? = optional).
 - `POST /catalog/products/archive`: Stop selling a product. Fields: identifier (? = optional).
 - `GET /catalog/products/owners`: How many subscribers and one-time buyers own a product, before you change what it unlocks. existing_owners on upsert decides: apply_now, at_renewal or keep. Fields: identifier (? = optional).
 - `POST /catalog/prices/migrate` (Idempotency-Key): Move running subscriptions to another price on a date at least 30 days ahead: notify for a lower price, opt_in (the customer must agree) for a higher one. Fields: from_price_uuid, to_price_uuid, effective_at, mode?, note? (? = optional).
@@ -1925,6 +1977,9 @@ Writes are declarative. Send them on every deploy.
 - `GET /console_analytics/series`: Net revenue per day and provider. Fields: days (? = optional).
 - `GET /console_analytics/subscriptions`: Active, trialing, at risk, churned. Fields: days (? = optional).
 - `GET /console_analytics/providers`: Revenue by provider. Fields: days (? = optional).
+- `GET /console_analytics/payment_methods`: What buyers paid with: charges per payment method and currency. Fields: days (? = optional).
+- `GET /console_analytics/top_products`: The five products with the highest net revenue per currency. Fields: days (? = optional).
+- `GET /console_commerce/top_customers`: The five customers with the highest net revenue per currency. It names people, so it needs the right to read payments. Fields: days (? = optional).
 - `GET /console_analytics/usage`: Tracked production revenue and fee per month.
 - `GET /analytics/report`: Revenue, MRR (with at risk and in trial apart), churn, trial conversion, cohorts, LTV and refund rate, in the project's reporting currency (ECB rates) and time zone. Fields: days? (? = optional).
 - `GET /analytics/export`: Succeeded transactions of a period for bookkeeping: format csv, or datev for a DATEV Buchungsstapel (EXTF 700) in SKR03 or SKR04 (chart; default from the project settings). Answers { filename, content, encoding, rows }; with encoding latin1-bytes each character is one Windows-1252 byte. Fields: from, to, format, chart? (? = optional).
@@ -1939,10 +1994,10 @@ Writes are declarative. Send them on every deploy.
 
 Publishable key in X-Billstrato-Key, customer token in X-Billstrato-Customer. Works from every origin you allow.
 
-- `GET /client/catalog`: Offerings and prices for the paywall. Fields: platform?, country? (? = optional).
+- `GET /client/catalog`: Offerings and prices for the paywall. product.requires_entitlement names the entitlement a customer must hold to buy it, empty for everybody. Fields: platform?, country? (? = optional).
 - `GET /client/customer`: What the customer owns.
 - `POST /client/anonymous`: Create an anonymous customer and a token. Fields: locale?, country? (? = optional).
-- `POST /client/checkout`: Start a hosted checkout for a catalog price. Fields: provider, price_uuid, success_url, cancel_url, quantity?, discount_code?, payment_methods?, locale? (? = optional).
+- `POST /client/checkout`: Start a hosted checkout for a catalog price. 409 entitlement_required_to_buy when the product is only for customers with another entitlement. Fields: provider, price_uuid, success_url, cancel_url, quantity?, discount_code?, payment_methods?, locale? (? = optional).
 - `POST /client/receipts/app_store`: Unlock a StoreKit 2 transaction, or every purchase a StoreKit 1 app receipt names (looked up at Apple). Fields: signed_transaction?, app_receipt?, signed_renewal_info? (? = optional).
 - `POST /client/receipts/play_store`: Unlock and finish a Play purchase. Fields: purchase_token, product_id, purchase_kind (? = optional).
 - `POST /client/offers/app_store`: Sign a promotional offer. Fields: product_id, offer_id (? = optional).
@@ -2119,11 +2174,14 @@ The same calls exist in every server SDK (Dart servers use `request`):
 |---|---|---|---|
 | Who owns a product before you change it | `Catalog.Products.Owners` | `catalog.products.owners` | `catalog.products.owners` |
 | Change entitlements, grandfather owners | `ProductParams{ExistingOwners: OwnersKeep, Notify: true}` | `upsert(..., existing_owners="keep", notify=True)` | `upsert({ ..., existing_owners: "keep", notify: true })` |
+| Sell a product to holders of an entitlement only (top-ups for Pro) | `ProductParams{RequiresEntitlement: String("pro")}` | `upsert(..., requires_entitlement="pro")` | `upsert({ ..., requires_entitlement: "pro" })`; in the client `canBuy(pkg)` |
+| Keep bought credits when the plan refills | `CreditPolicy: CreditsResetPlan` | `"credit_policy": "reset_plan"` | `credit_policy: "reset_plan"` |
 | Move subscribers to a new price (30 days notice, consent for increases) | `Catalog.Prices.Migrate` | `catalog.prices.migrate` | `catalog.prices.migrate` |
 | Record a consent you collected in your app | `Subscriptions.DecidePriceChange` | `subscriptions.decide_price_change` | `subscriptions.decidePriceChange` |
 | Import from RevenueCat, Stripe or the stores (dry run first) | `Imports.Start` / `Get` | `imports.start` / `get` | `imports.start` / `get` |
 | Keep RevenueCat working while you switch | `Providers.SetForwarding` | `providers.set_forwarding` | `providers.setForwarding` |
 | Revenue, MRR, churn, cohorts | `Analytics.Report` | `analytics.report` | `analytics.report` |
+| Payment methods, best products, best customers | `Analytics.PaymentMethods` / `TopProducts` / `TopCustomers` | `analytics.payment_methods` / `top_products` / `top_customers` | `analytics.paymentMethods` / `topProducts` / `topCustomers` |
 | CSV or DATEV export for your tax advisor | `Analytics.ExportBookings` + `Bytes()` | `analytics.export_bookings` + `export_bytes` | `analytics.exportBookings` + `exportBytes` |
 
 `GET /customers/info` and the client's customer info list `receipts`: the links to the receipt, the invoice and its PDF for every charge that has them. The same links are on `transactions` and in `payment.*` events. Erasing a customer answers `renewals_stopped` and `still_renewing`, each with the subscription's `id` and `provider`.

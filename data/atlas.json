@@ -2805,6 +2805,14 @@
       "what_to_do": "The credit grant was revoked and cannot be changed. Create a new credit grant."
     },
     {
+      "code": "billstrato.credit_payout_not_found",
+      "statuses": [
+        404
+      ],
+      "message": "credit payout not found",
+      "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
+    },
+    {
       "code": "billstrato.csv_required",
       "statuses": [
         400
@@ -2946,7 +2954,7 @@
         409
       ],
       "message": "The entitlement does not exist or is still in use",
-      "what_to_do": "Remove the entitlement from every product first."
+      "what_to_do": "Remove the entitlement from every product first, also where it is the requires_entitlement of a purchase."
     },
     {
       "code": "billstrato.entitlement_kind_fixed",
@@ -2972,6 +2980,14 @@
       ],
       "message": "Choose the entitlement the reward grants",
       "what_to_do": "Choose the entitlement the reward grants."
+    },
+    {
+      "code": "billstrato.entitlement_required_to_buy",
+      "statuses": [
+        409
+      ],
+      "message": "… is only for customers who have the entitlement …",
+      "what_to_do": "The product is only for customers who hold an entitlement (requires_entitlement in the catalog). Offer what unlocks it, usually the subscription, and hide the product until then."
     },
     {
       "code": "billstrato.event_not_found",
@@ -3438,6 +3454,14 @@
       "what_to_do": "Fix the field the message names and send again. Do not retry unchanged."
     },
     {
+      "code": "billstrato.invalid_required_entitlement",
+      "statuses": [
+        400
+      ],
+      "message": "… is a credit balance. Require a feature that is on or off, like pro",
+      "what_to_do": "requires_entitlement needs a feature that is on or off, like pro. A credit balance cannot be required."
+    },
+    {
       "code": "billstrato.invalid_return_url",
       "statuses": [
         400
@@ -3860,7 +3884,7 @@
         403
       ],
       "message": "The project of this key is archived",
-      "what_to_do": "Use a key of an active project."
+      "what_to_do": "Use a key of an active project. In the console an archived project only offers its records: look up, export, erase."
     },
     {
       "code": "billstrato.project_not_found",
@@ -4618,6 +4642,11 @@
       ]
     },
     {
+      "title": "Products for some customers only",
+      "what": "A product with requires_entitlement (a credit top-up for Pro) can only be bought by customers who hold that entitlement at that moment, from any source: subscription, trial, grace period, lifetime purchase, comp or grant. Checkouts from your server and from the client API, plan changes to the product, manage links and store offers follow the rule (409 entitlement_required_to_buy). It is checked when buying, not afterwards: renewals, price migrations and a payment for a checkout opened earlier go through. Apple and Google sell without asking, so apps read requires_entitlement from GET /client/catalog and hide the product; a store purchase that happens anyway is booked.",
+      "doc": "checkout"
+    },
+    {
       "title": "Refunds",
       "what": "Refunds end access for subscriptions when the merchant chooses revoke_access, always for refunded lifetime orders, and take back credits that were booked. Retrying a refund never refunds twice.",
       "events": [
@@ -4705,7 +4734,7 @@
     },
     {
       "title": "Credits",
-      "what": "Every booking has a key and counts once. Consumption never goes below zero, also under parallel requests. Yearly plans can refill monthly.",
+      "what": "Every booking has a key and counts once. Consumption never goes below zero, also under parallel requests. Yearly plans can refill monthly. At a refill credit_policy decides about what is left: accumulate keeps it, reset clears the whole balance with bought top-ups, reset_plan takes back only the plan's own unused credits, which are spent before bought ones.",
       "events": [
         "credits.granted",
         "credits.consumed",
