@@ -263,6 +263,8 @@ The rules:
 
 A product unlocks entitlements. Kinds: `subscription` (renews until canceled), `non_consumable` (bought once, owned forever), `consumable` (adds credits, can be bought again), `physical` (shipped, the checkout asks for an address). Prices belong to a product and never change in place: a new amount is a new price, so running subscriptions keep theirs. An **offering** is the set of prices a paywall shows; change it any day without an app release. With `requires_entitlement` only customers who already hold an entitlement may buy the product, for example credit top-ups for Pro; everyone else gets `409 entitlement_required_to_buy` (see [Checkout](https://billstrato.com/docs/checkout)).
 
+A subscription price renews every `interval_count` `interval`s, for example `"interval": "month", "interval_count": 6` for a six-month plan. The count goes up to 365 for `day` and up to 36 for `week`, `month` and `year`. Providers have limits of their own: Stripe renews at least every 3 years, PayPal and Mollie at least once a year, and Google Play and the App Store offer a fixed list of periods. A price a provider cannot bill is marked unsupported or failed for that provider in the catalog and still works with the others.
+
 When a product unlocks something else later, `existing_owners` decides: `apply_now`, `at_renewal` or `keep`. Lifetime buyers never lose access unless you explicitly choose so. Moving subscribers to a new price is a price migration with at least 30 days notice; increases need consent.
 
 ## Subscription states
@@ -1803,7 +1805,7 @@ Billstrato asks the same of every provider. Where a provider has no way to do so
 - **App Store**: Apple decides refunds (the customer asks at reportaproblem.apple.com) and the customer cancels or changes plans in their Apple account or in your app. Products and prices are created in App Store Connect, because Apple reviews them; Billstrato imports them. Price increases for existing subscribers are set in App Store Connect, and Apple asks for consent where the law needs it; Billstrato follows the notifications.
 - **Google Play**: the customer pauses and changes plans in the Play Store or in your app with Play Billing. Billstrato can cancel, refund and extend. Price migrations run through Google, which notifies the subscribers and asks for consent for increases.
 - **PayPal** cannot apply a discount code to a subscription and cannot move a renewal date. Grant the entitlement for extra days instead.
-- **Mollie** has no customer portal and no pause. Billstrato's own manage page cancels; a canceled Mollie subscription is not resumed, the customer checks out again. A plan change starts with the next payment.
+- **Mollie** has no customer portal and no pause. Billstrato's own manage page cancels; a canceled Mollie subscription is not resumed, the customer checks out again. A plan change starts with the next payment. It bills at least once a year (365 days, 52 weeks or 12 months): a price with a longer interval is marked unsupported for Mollie, and a checkout with it is refused with `409 provider_cannot`.
 - **Stripe** can do everything in the table.
 - **Discount codes** work with every web provider: Stripe gets the code itself, Mollie and Klarna get the reduced amount. In the apps, codes become App Store offer codes or Google Play offers (see Mobile apps).
 

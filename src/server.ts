@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getAtlas, searchDocs } from "./docs.js";
 import { FEATURES, STACKS, integrationPlan } from "./plans.js";
 
-export const VERSION = "0.1.2";
+export const VERSION = "0.1.3";
 
 export interface Env {
   BILLSTRATO_SECRET_KEY?: string;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3 (2026-12-25)
+
+- Maintenance release.
+
 ## 0.1.2 (2026-12-17)
 
 - `upsert_product`: `credit_policy` `reset_plan` keeps bought top-ups when the plan refills its credits.
