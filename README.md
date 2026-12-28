@@ -54,14 +54,14 @@ Then tell your agent: *"I want Billstrato."* The [prompt in the agent kit](https
 | `get_project` | Project, environment, rights of the key, setup progress | any |
 | `list_catalog` | Entitlements, products with prices, offerings | any |
 | `upsert_entitlement`, `upsert_product`, `upsert_offering` | Declarative catalog writes | sandbox; production with `confirm: "production"` |
-| `get_customer` | Entitlements, credits, subscriptions, orders of one customer | any |
+| `get_customer` | Entitlements, credits, subscriptions, orders of one customer, without who they are (see Personal data) | any |
 | `adjust_credits` | Grant or consume credits (idempotent), optionally lapsing at `expires_at` | sandbox only |
 | `list_customer_grants` | Grants with source and status, comps, credit grants and expiring credits of one customer | any |
 | `grant_entitlement`, `update_grant`, `revoke_grant` | Give one entitlement for free (optionally from `starts_at` until `expires_at`), change or end it | sandbox only |
 | `create_comp`, `update_comp`, `revoke_comp` | Give a whole product for free, its credits refilled each period | sandbox only |
 | `create_credit_grant`, `update_credit_grant`, `revoke_credit_grant` | Credits once or every day, week, month or year (`add` or `top_up`), optionally lapsing | sandbox only |
 | `simulate_scenario` | Play renewal, billing issue, refund, chargeback, Family Sharing … without a provider | sandbox only |
-| `create_checkout_link` | A hosted checkout URL for a customer and price | sandbox; production with `confirm: "production"` |
+| `create_checkout_link` | A hosted checkout URL for a customer and price; not for a customer with an e-mail address while personal data is hidden | sandbox; production with `confirm: "production"` |
 
 Errors come back with the atlas' "what to do" for their code.
 
@@ -70,6 +70,15 @@ Errors come back with the atlas' "what to do" for their code.
 - Sandbox keys (`sk_test_…`) work right away.
 - Live keys (`sk_live_…`) are refused unless the human sets `BILLSTRATO_ALLOW_PRODUCTION=1`. Even then every production write needs `confirm: "production"` in the call, and credits, grants, comps and scenarios stay sandbox-only.
 - The key never leaves your machine except towards the Billstrato API. The docs, atlas and OpenAPI spec are bundled in `data/` and searched offline.
+
+## Personal data
+
+What a tool answers goes to the provider of your AI client. So this server says who a customer is only when your workspace wants it to:
+
+- Names, e-mail and postal addresses, phone numbers, bank details, tax ids, attributes, metadata and notes come back as `[hidden]`. E-mail addresses, IBANs and phone numbers with a country code are hidden inside texts and errors too.
+- An `app_user_id` that could be a name or an address comes back as an alias (`alias_…`). Every tool takes the alias in its place.
+- An admin of the workspace can show personal data to its AI clients: in the console under **AI clients**. Your own privacy policy has to cover that. The server asks for the setting at every call, and hides when it gets no answer.
+- What you type into the client yourself reaches its provider as you typed it. An agent that can read your files or run commands can also use the secret key without this server.
 
 ## Environment
 

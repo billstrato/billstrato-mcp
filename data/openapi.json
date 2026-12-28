@@ -2915,6 +2915,14 @@
             }
           },
           {
+            "name": "exact",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "max_entries",
             "in": "query",
             "required": true,
@@ -2989,6 +2997,14 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "exact",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -3114,6 +3130,14 @@
             }
           },
           {
+            "name": "exact",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "max_entries",
             "in": "query",
             "required": true,
@@ -3207,6 +3231,14 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "exact",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -5600,8 +5632,8 @@
     "/project/context": {
       "get": {
         "operationId": "getProjectContext",
-        "summary": "Project, environment and rights of the key",
-        "description": "Project, environment and rights of the key.",
+        "summary": "Project, environment and rights of the key, and whether AI clients of the workspace see personal data (ai_clients_see_personal_data)",
+        "description": "Project, environment and rights of the key, and whether AI clients of the workspace see personal data (ai_clients_see_personal_data).",
         "tags": [
           "Project and analytics"
         ],

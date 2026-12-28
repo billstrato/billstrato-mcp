@@ -143,7 +143,7 @@ Claude Code:
 claude mcp add --transport http --scope user billstrato https://mcp.billstrato.com/mcp
 ```
 
-Then run `/mcp`, choose `billstrato` and sign in. Buttons for Claude, Cursor, VS Code and Codex are in the console under [AI clients](https://billstrato.com/app/agents). Every other client that speaks MCP over HTTP with OAuth works with the same address.
+Then run `/mcp`, choose `billstrato` and sign in. Buttons for Claude, Cursor, VS Code and Codex are on [billstrato.com/mcp](https://billstrato.com/mcp) and in the console under [AI clients](https://billstrato.com/app/agents). Every other client that speaks MCP over HTTP with OAuth works with the same address.
 
 ### Changes in production wait for you
 
@@ -159,9 +159,30 @@ An agent never has more rights than you, cannot accept its own changes, and lose
 
 For agents: ask for several changes at once if they belong together, give the user the link, and call `get_change_status` before you build on a change.
 
+### What an agent sees of your customers
+
+By default an agent works with ids, purchases and amounts. Names, e-mail and postal addresses, phone numbers, bank details, notes and your own attributes are replaced by `[hidden]`. You still see everything, also in the changes you approve.
+
+| You ask for | The agent gets |
+|---|---|
+| A customer | The id, entitlements, credits, subscriptions, country and lifetime value. |
+| A customer whose `app_user_id` could be a name or an e-mail address | An alias such as `alias_…`, which works in every tool, and a link where only you see what it stands for. |
+| A search by e-mail | The customer with exactly this address. Parts of an address or a name find nothing. |
+| A checkout link | A link to billstrato.com. You open it there and pass the payment page on. |
+
+An admin of the workspace can show personal data under [AI clients](https://billstrato.com/app/agents). It counts for the AI clients of everybody in the workspace and goes to their providers, for example Anthropic with Claude. Before you do that:
+
+- Name it in **your own** privacy policy: what is passed on, to whom, and into which country.
+- Have a legal basis for it, and a contract on data processing with each provider.
+- Remember that what a client has read stays with its provider when you hide the data again.
+
+The [data processing agreement](https://billstrato.com/dpa) has the details (§ 2 (6) and § 8 (5)).
+
+For agents: do not ask the user for a name or an address that you see as `[hidden]`. Use the id or the alias.
+
 ### With a key instead: the npm package
 
-`@billstrato/mcp` runs on your machine with a secret key of one project and environment, for example in CI or without a browser. It uses your sandbox secret key and refuses live keys unless you allow production explicitly, and every production write needs a `confirm` argument as well.
+`@billstrato/mcp` runs on your machine with a secret key of one project and environment, for example in CI or without a browser. It uses your sandbox secret key and refuses live keys unless you allow production explicitly, and every production write needs a `confirm` argument as well. It hides personal data in the same way and follows the same setting of the workspace. An agent that calls the API itself with a secret key gets everything the key may read.
 
 Claude Code:
 
@@ -1990,7 +2011,7 @@ Writes are declarative. Send them on every deploy.
 
 ## Project and analytics
 
-- `GET /project/context`: Project, environment and rights of the key.
+- `GET /project/context`: Project, environment and rights of the key, and whether AI clients of the workspace see personal data (ai_clients_see_personal_data).
 - `GET /health/ready`: Readiness without a key: database, Redis, worker heartbeat and queue ages. 200 ok or degraded, 503 when the service cannot do its job. /health is the liveness check.
 - `GET /console_setup/status`: Setup progress.
 - `GET /console_setup/providers`: Connected providers, without credentials.

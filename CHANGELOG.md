@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5 (2026-12-28)
+
+- **Customers have no name here any more.** Names, e-mail and postal addresses, phone numbers, bank details, tax ids, attributes, metadata and notes come back as `[hidden]`, also inside texts and errors. An `app_user_id` that could be a name or an address becomes an alias (`alias_…`), which every tool takes back in its place.
+- A workspace admin can show personal data to AI clients in the console (AI clients). This server asks for that setting at every call and hides when it gets no answer.
+- `create_checkout_link` refuses a customer with an e-mail address while personal data is hidden, because the payment page shows it.
+
 ## 0.1.4 (2026-12-28)
 
 - Maintenance release.

@@ -3,8 +3,9 @@ import { Billstrato, BillstratoError, verifySignature } from "@billstrato/sdk";
 import { z } from "zod";
 import { getAtlas, searchDocs } from "./docs.js";
 import { FEATURES, STACKS, integrationPlan } from "./plans.js";
+import { HIDDEN, Privacy, type Rules } from "./privacy.js";
 
-export const VERSION = "0.1.4";
+export const VERSION = "0.1.5";
 
 export interface Env {
   BILLSTRATO_SECRET_KEY?: string;
@@ -26,6 +27,12 @@ export function keyMode(env: Env): Mode {
 const text = (s: string) => ({ content: [{ type: "text" as const, text: s }] });
 const json = (v: unknown) => text(JSON.stringify(v, null, 2));
 const fail = (s: string) => ({ content: [{ type: "text" as const, text: s }], isError: true });
+const customer = z.string().min(1).describe("The app's own user id. An alias from an earlier answer works too.");
+/** Fields of the catalog and of the project that name no person. */
+const CATALOG: Rules = { notPersonal: ["name", "display_name", "metadata"] };
+const PROJECT: Rules = { notPersonal: ["name", "billing_address"] };
+/** For a workspace that shows personal data to its AI clients. */
+const AS_IT_IS = { answer: (value: unknown) => value, text: (value: string) => value };
 /** A point in time, RFC 3339 with offset, e.g. 2027-01-01T00:00:00Z. */
 const when = z.string().datetime({ offset: true });
 
@@ -43,26 +50,57 @@ export function createServer(env: Env = process.env as Env): McpServer {
   const writeGuard = (confirm?: string) => {
     if (mode === "production" && confirm !== "production") throw new Error('This is a production key. Ask the human first, then call again with confirm: "production".');
   };
+  const hasEmail = async (appUserId: string) => {
+    try {
+      const info = (await api().customers.info(appUserId)) as { customer?: { email?: string } };
+      return Boolean(info.customer?.email);
+    } catch (e) {
+      if (e instanceof BillstratoError && e.status === 404) return false; // the checkout creates them
+      throw e;
+    }
+  };
   const sandboxOnly = (what: string) => {
     if (mode !== "sandbox") throw new Error(`${what} runs only with a sandbox key (sk_test_…).`);
   };
-  const run = async (fn: () => Promise<unknown>) => {
+  const privacy = new Privacy(env.BILLSTRATO_SECRET_KEY?.trim() ?? "");
+  /** What the workspace decided for its AI clients in the console. Asked at each call, and hidden when there is no answer. */
+  const personalDataShown = async (): Promise<boolean> => {
     try {
-      const out = await fn();
-      return typeof out === "string" ? text(out) : json(out);
+      return ((await api().project.context()) as { ai_clients_see_personal_data?: boolean }).ai_clients_see_personal_data === true;
+    } catch {
+      return false;
+    }
+  };
+  /** Every answer of the API leaves through here: without the names and addresses of customers, unless the workspace shows them. */
+  const run = async (fn: () => Promise<unknown>, rules?: Rules, cleaner = privacy.cleaner(undefined, rules)) => {
+    const asked = personalDataShown();
+    const clean = async () => ((await asked) ? AS_IT_IS : cleaner);
+    try {
+      const answer = await fn();
+      return json((await clean()).answer(answer));
     } catch (e) {
       if (e instanceof BillstratoError) {
+        const { text: cleaned } = await clean();
         const code = e.code ? `billstrato.${e.code}`.replace("billstrato.billstrato.", "billstrato.") : "";
         const doc = getAtlas().errors.find((x) => x.code === code || x.code === e.code)?.what_to_do;
-        return fail(`${e.status ?? ""} ${e.code ?? ""}: ${e.message}${doc ? `\nWhat to do: ${doc}` : ""}`);
+        return fail(`${cleaned(`${e.status ?? ""} ${e.code ?? ""}: ${e.message}`)}${doc ? `\nWhat to do: ${doc}` : ""}`);
       }
-      return fail(e instanceof Error ? e.message : String(e));
+      return fail(cleaner.text(e instanceof Error ? e.message : String(e)));
+    }
+  };
+  /** The same for a tool that names a customer: it takes the alias from an earlier answer in place of the id. */
+  const runFor = async (appUserId: string, fn: (appUserId: string) => Promise<unknown>) => {
+    try {
+      return await run(() => fn(privacy.open(appUserId)), undefined, privacy.cleaner(appUserId));
+    } catch (e) {
+      return fail((e as Error).message); // an alias nobody knows
     }
   };
 
   const server = new McpServer({ name: "billstrato", version: VERSION }, {
     instructions:
-      "Billstrato is one billing layer for Stripe, PayPal, Mollie, Klarna, the App Store and Google Play. Start with generate_integration_plan for the project's stack, look facts up with search_docs and get_atlas instead of guessing, and work in the sandbox. Gate features on entitlements, never on product ids. Production writes need confirm: \"production\" and the human's explicit go.",
+      "Billstrato is one billing layer for Stripe, PayPal, Mollie, Klarna, the App Store and Google Play. Start with generate_integration_plan for the project's stack, look facts up with search_docs and get_atlas instead of guessing, and work in the sandbox. Gate features on entitlements, never on product ids. Production writes need confirm: \"production\" and the human's explicit go. " +
+      `Unless the workspace decided otherwise, you get no personal data of customers. ${HIDDEN} stands for a value there is and that you do not get: do not ask for it or look for another way to it. A value that starts with alias_ stands for the app_user_id of a customer; pass it on unchanged where a tool wants that id. Where you do get personal data, read only what the task needs and keep it out of code, tests and logs.`,
   });
 
   // Knowledge --------------------------------------------------------------------
@@ -116,19 +154,19 @@ export function createServer(env: Env = process.env as Env): McpServer {
   server.registerTool(
     "get_project",
     { title: "Which project", description: "Project, environment (sandbox or production) and rights of the configured key, plus setup progress.", inputSchema: {} },
-    async () => run(async () => ({ key_mode: mode, context: await api().project.context(), setup: await api().project.setupStatus() })),
+    async () => run(async () => ({ key_mode: mode, context: await api().project.context(), setup: await api().project.setupStatus() }), PROJECT),
   );
 
   server.registerTool(
     "list_catalog",
     { title: "List the catalog", description: "Entitlements, products with prices, and offerings of the project.", inputSchema: {} },
-    async () => run(async () => ({ entitlements: await api().catalog.entitlements.list(), products: await api().catalog.products.list({ limit: 100 }), offerings: await api().catalog.offerings.list() })),
+    async () => run(async () => ({ entitlements: await api().catalog.entitlements.list(), products: await api().catalog.products.list({ limit: 100 }), offerings: await api().catalog.offerings.list() }), CATALOG),
   );
 
   server.registerTool(
     "upsert_entitlement",
     { title: "Create or update an entitlement", description: "An entitlement is what a customer may use (feature on/off, or a credit balance). Declarative: the same call twice changes nothing.", inputSchema: { identifier: z.string().regex(/^[a-z0-9_.-]{1,80}$/), display_name: z.string().min(1), description: z.string().optional(), kind: z.enum(["feature", "credits"]).optional(), confirm: z.string().optional().describe('Only for production keys: "production" after the human agreed') } },
-    async ({ confirm, ...p }) => run(async () => (writeGuard(confirm), api().catalog.entitlements.upsert(p))),
+    async ({ confirm, ...p }) => run(async () => (writeGuard(confirm), api().catalog.entitlements.upsert(p)), CATALOG),
   );
 
   server.registerTool(
@@ -148,47 +186,47 @@ export function createServer(env: Env = process.env as Env): McpServer {
         confirm: z.string().optional().describe('Only for production keys: "production" after the human agreed'),
       },
     },
-    async ({ confirm, ...p }) => run(async () => (writeGuard(confirm), api().catalog.products.upsert(p))),
+    async ({ confirm, ...p }) => run(async () => (writeGuard(confirm), api().catalog.products.upsert(p)), CATALOG),
   );
 
   server.registerTool(
     "upsert_offering",
     { title: "Create or update an offering", description: "An offering is what a paywall shows: packages that point at prices. is_default makes it the one apps get without asking.", inputSchema: { identifier: z.string().regex(/^[a-z0-9_.-]{1,80}$/), name: z.string().min(1), packages: z.array(z.object({ identifier: z.string(), price_uuid: z.string().uuid() })).min(1), is_default: z.boolean().optional(), confirm: z.string().optional().describe('Only for production keys: "production" after the human agreed') } },
-    async ({ confirm, ...p }) => run(async () => (writeGuard(confirm), api().catalog.offerings.upsert(p))),
+    async ({ confirm, ...p }) => run(async () => (writeGuard(confirm), api().catalog.offerings.upsert(p)), CATALOG),
   );
 
   // Customers -------------------------------------------------------------------------
   server.registerTool(
     "get_customer",
-    { title: "Look up a customer", description: "Entitlements, credit balances, subscriptions, orders and transactions of one customer, by the app's own user id.", inputSchema: { app_user_id: z.string().min(1) } },
-    async ({ app_user_id }) => run(() => api().customers.info(app_user_id)),
+    { title: "Look up a customer", description: "Entitlements, credit balances, subscriptions, orders and transactions of one customer, by the app's own user id. Name, e-mail address and attributes are hidden unless the workspace shows them to AI clients.", inputSchema: { app_user_id: customer } },
+    async ({ app_user_id }) => runFor(app_user_id, (id) => api().customers.info(id)),
   );
 
   server.registerTool(
     "adjust_credits",
-    { title: "Grant or consume sandbox credits", description: "Adds (positive amount) or consumes (negative amount) credits of a sandbox customer. Each idempotency key counts once; consumption never goes below zero (402 insufficient_credits). Added credits can lapse at expires_at. Sandbox keys only.", inputSchema: { app_user_id: z.string().min(1), entitlement: z.string().min(1), amount: z.number().int().refine((n) => n !== 0, "not zero"), idempotency_key: z.string().min(1).max(255).optional(), note: z.string().optional(), expires_at: when.optional().describe("Only for a positive amount: what is not spent by then lapses") } },
+    { title: "Grant or consume sandbox credits", description: "Adds (positive amount) or consumes (negative amount) credits of a sandbox customer. Each idempotency key counts once; consumption never goes below zero (402 insufficient_credits). Added credits can lapse at expires_at. Sandbox keys only.", inputSchema: { app_user_id: customer, entitlement: z.string().min(1), amount: z.number().int().refine((n) => n !== 0, "not zero"), idempotency_key: z.string().min(1).max(255).optional(), note: z.string().optional(), expires_at: when.optional().describe("Only for a positive amount: what is not spent by then lapses") } },
     async ({ app_user_id, entitlement, amount, idempotency_key, note, expires_at }) =>
-      run(async () => {
+      runFor(app_user_id, async (id) => {
         sandboxOnly("adjust_credits");
         if (expires_at && amount < 0) throw new Error("expires_at is only for adding credits (a positive amount).");
         const key = idempotency_key ?? `mcp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const c = api().customers;
-        return amount > 0 ? c.addCredits(app_user_id, entitlement, amount, key, { note, expiresAt: expires_at }) : c.consumeCredits(app_user_id, entitlement, -amount, key, note ? { note } : undefined);
+        return amount > 0 ? c.addCredits(id, entitlement, amount, key, { note, expiresAt: expires_at }) : c.consumeCredits(id, entitlement, -amount, key, note ? { note } : undefined);
       }),
   );
 
   // Grants, comps and credit grants: free access and credits for a customer. Writes are sandbox-only like credits.
   server.registerTool(
     "list_customer_grants",
-    { title: "What a customer was given", description: "Grants (with source subscription/order/manual/referral/comp, status and whether they are editable), comps, credit grants and credits that lapse, of one customer.", inputSchema: { app_user_id: z.string().min(1) } },
-    async ({ app_user_id }) => run(() => api().customers.grants(app_user_id)),
+    { title: "What a customer was given", description: "Grants (with source subscription/order/manual/referral/comp, status and whether they are editable), comps, credit grants and credits that lapse, of one customer.", inputSchema: { app_user_id: customer } },
+    async ({ app_user_id }) => runFor(app_user_id, (id) => api().customers.grants(id)),
   );
 
   server.registerTool(
     "grant_entitlement",
-    { title: "Give a sandbox customer an entitlement", description: "Gives one entitlement for free: until revoked, for days, or until expires_at. A future starts_at schedules it. Sandbox keys only.", inputSchema: { app_user_id: z.string().min(1), entitlement: z.string().min(1), days: z.number().int().min(1).optional().describe("Not together with expires_at"), starts_at: when.optional().describe("Default now"), expires_at: when.optional(), note: z.string().max(500).optional() } },
+    { title: "Give a sandbox customer an entitlement", description: "Gives one entitlement for free: until revoked, for days, or until expires_at. A future starts_at schedules it. Sandbox keys only.", inputSchema: { app_user_id: customer, entitlement: z.string().min(1), days: z.number().int().min(1).optional().describe("Not together with expires_at"), starts_at: when.optional().describe("Default now"), expires_at: when.optional(), note: z.string().max(500).optional() } },
     async ({ app_user_id, entitlement, days, starts_at, expires_at, note }) =>
-      run(async () => (sandboxOnly("grant_entitlement"), api().customers.grant(app_user_id, entitlement, { days, startsAt: starts_at, expiresAt: expires_at, note }))),
+      runFor(app_user_id, async (id) => (sandboxOnly("grant_entitlement"), api().customers.grant(id, entitlement, { days, startsAt: starts_at, expiresAt: expires_at, note }))),
   );
 
   server.registerTool(
@@ -206,12 +244,12 @@ export function createServer(env: Env = process.env as Env): McpServer {
 
   server.registerTool(
     "create_comp",
-    { title: "Give a sandbox customer a product", description: "Comp: gives a catalogue product for free, with all its feature entitlements and its credits booked each period like a subscription. No payment, no fee. Until revoked unless expires_at or days. Sandbox keys only.", inputSchema: { app_user_id: z.string().min(1), product: z.string().optional().describe("Product identifier; product or price_uuid is required"), price_uuid: z.string().uuid().optional().describe("Picks the refill interval"), starts_at: when.optional(), expires_at: when.optional(), days: z.number().int().min(1).optional(), note: z.string().max(500).optional() } },
+    { title: "Give a sandbox customer a product", description: "Comp: gives a catalogue product for free, with all its feature entitlements and its credits booked each period like a subscription. No payment, no fee. Until revoked unless expires_at or days. Sandbox keys only.", inputSchema: { app_user_id: customer, product: z.string().optional().describe("Product identifier; product or price_uuid is required"), price_uuid: z.string().uuid().optional().describe("Picks the refill interval"), starts_at: when.optional(), expires_at: when.optional(), days: z.number().int().min(1).optional(), note: z.string().max(500).optional() } },
     async ({ app_user_id, product, price_uuid, starts_at, expires_at, days, note }) =>
-      run(async () => {
+      runFor(app_user_id, async (id) => {
         sandboxOnly("create_comp");
         if (!product && !price_uuid) throw new Error("Give product (identifier) or price_uuid.");
-        return api().customers.createComp(app_user_id, { product, priceId: price_uuid, startsAt: starts_at, expiresAt: expires_at, days, note });
+        return api().customers.createComp(id, { product, priceId: price_uuid, startsAt: starts_at, expiresAt: expires_at, days, note });
       }),
   );
 
@@ -230,9 +268,9 @@ export function createServer(env: Env = process.env as Env): McpServer {
 
   server.registerTool(
     "create_credit_grant",
-    { title: "Give a sandbox customer credits regularly", description: "Books credits once or every day/week/month/year. mode add books amount each period, top_up raises the balance to amount. expires_after (period, 30d, 2w, 3m, 1y) or expires_at lets bookings lapse. Sandbox keys only.", inputSchema: { app_user_id: z.string().min(1), entitlement: z.string().min(1).describe("A credit entitlement"), amount: z.number().int().min(1).max(1e12), interval: z.enum(["once", "day", "week", "month", "year"]).optional(), mode: z.enum(["add", "top_up"]).optional(), starts_at: when.optional(), ends_at: when.optional(), expires_after: z.string().regex(/^(period|\d+[dwmy])$/).optional(), expires_at: when.optional(), note: z.string().max(500).optional() } },
+    { title: "Give a sandbox customer credits regularly", description: "Books credits once or every day/week/month/year. mode add books amount each period, top_up raises the balance to amount. expires_after (period, 30d, 2w, 3m, 1y) or expires_at lets bookings lapse. Sandbox keys only.", inputSchema: { app_user_id: customer, entitlement: z.string().min(1).describe("A credit entitlement"), amount: z.number().int().min(1).max(1e12), interval: z.enum(["once", "day", "week", "month", "year"]).optional(), mode: z.enum(["add", "top_up"]).optional(), starts_at: when.optional(), ends_at: when.optional(), expires_after: z.string().regex(/^(period|\d+[dwmy])$/).optional(), expires_at: when.optional(), note: z.string().max(500).optional() } },
     async ({ app_user_id, entitlement, amount, interval, mode, starts_at, ends_at, expires_after, expires_at, note }) =>
-      run(async () => (sandboxOnly("create_credit_grant"), api().customers.createCreditGrant(app_user_id, entitlement, amount, { interval, mode, startsAt: starts_at, endsAt: ends_at, expiresAfter: expires_after, expiresAt: expires_at, note }))),
+      runFor(app_user_id, async (id) => (sandboxOnly("create_credit_grant"), api().customers.createCreditGrant(id, entitlement, amount, { interval, mode, startsAt: starts_at, endsAt: ends_at, expiresAfter: expires_after, expiresAt: expires_at, note }))),
   );
 
   server.registerTool(
@@ -250,21 +288,22 @@ export function createServer(env: Env = process.env as Env): McpServer {
 
   server.registerTool(
     "simulate_scenario",
-    { title: "Play a sandbox scenario", description: "Plays a billing story for a sandbox customer without any provider: subscription_started, trial_started, renewal, cancel, uncancel, billing_issue, billing_retry, billing_recovered, pause, resume, expire, refund, chargeback, family_shared, family_revoked, order_paid, order_pending, order_refunded. Events go to the project's webhooks like real ones.", inputSchema: { scenario: z.string().min(1), app_user_id: z.string().optional(), product_identifier: z.string().optional(), provider: z.enum(["stripe", "paypal", "mollie", "klarna", "app_store", "play_store"]).optional() } },
+    { title: "Play a sandbox scenario", description: "Plays a billing story for a sandbox customer without any provider: subscription_started, trial_started, renewal, cancel, uncancel, billing_issue, billing_retry, billing_recovered, pause, resume, expire, refund, chargeback, family_shared, family_revoked, order_paid, order_pending, order_refunded. Events go to the project's webhooks like real ones.", inputSchema: { scenario: z.string().min(1), app_user_id: customer.optional(), product_identifier: z.string().optional(), provider: z.enum(["stripe", "paypal", "mollie", "klarna", "app_store", "play_store"]).optional() } },
     async ({ scenario, app_user_id, product_identifier, provider }) =>
-      run(async () => {
+      runFor(app_user_id ?? "", async (id) => {
         sandboxOnly("simulate_scenario");
-        return api().events.simulate(scenario, { appUserId: app_user_id, productIdentifier: product_identifier, provider });
+        return api().events.simulate(scenario, { appUserId: id || undefined, productIdentifier: product_identifier, provider });
       }),
   );
 
   server.registerTool(
     "create_checkout_link",
-    { title: "Create a checkout link", description: "Starts a hosted checkout for a customer and a catalog price and returns the provider's payment page URL. In the sandbox the provider's test mode is used.", inputSchema: { app_user_id: z.string().min(1), price_uuid: z.string().uuid(), quantity: z.number().int().min(1).optional(), provider: z.enum(["auto", "stripe", "paypal", "mollie", "klarna"]).optional(), success_url: z.string().url(), cancel_url: z.string().url(), discount_code: z.string().optional(), confirm: z.string().optional().describe('Only for production keys: "production" after the human agreed') } },
+    { title: "Create a checkout link", description: "Starts a hosted checkout for a customer and a catalog price and returns the provider's payment page URL. In the sandbox the provider's test mode is used. The page shows the e-mail address Billstrato has of the customer, so there is no link for a customer with one unless the workspace shows personal data to AI clients: test with a new app_user_id.", inputSchema: { app_user_id: customer, price_uuid: z.string().uuid(), quantity: z.number().int().min(1).optional(), provider: z.enum(["auto", "stripe", "paypal", "mollie", "klarna"]).optional(), success_url: z.string().url(), cancel_url: z.string().url(), discount_code: z.string().optional(), confirm: z.string().optional().describe('Only for production keys: "production" after the human agreed') } },
     async ({ app_user_id, price_uuid, quantity, provider, success_url, cancel_url, discount_code, confirm }) =>
-      run(async () => {
+      runFor(app_user_id, async (id) => {
         writeGuard(confirm);
-        return api().checkout.create({ appUserId: app_user_id, provider: provider ?? "auto", items: [{ price_uuid, quantity }], successUrl: success_url, cancelUrl: cancel_url, discountCode: discount_code });
+        if (!(await personalDataShown()) && (await hasEmail(id))) throw new Error("The payment page would show the e-mail address of this customer, which is not for an AI client. Test with a new app_user_id. For a real customer, create the checkout in the app, or with the hosted server (https://mcp.billstrato.com/mcp): there the human gets the link on billstrato.com.");
+        return api().checkout.create({ appUserId: id, provider: provider ?? "auto", items: [{ price_uuid, quantity }], successUrl: success_url, cancelUrl: cancel_url, discountCode: discount_code });
       }),
   );
 
