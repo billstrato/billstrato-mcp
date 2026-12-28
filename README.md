@@ -6,6 +6,8 @@ The [Billstrato](https://billstrato.com) MCP server. It lets coding agents (Clau
 npx -y @billstrato/mcp
 ```
 
+> **Hosted instead:** `https://mcp.billstrato.com/mcp` needs no key. You sign in with Billstrato, it works in production too, and you accept every change to production or the catalog on billstrato.com. This package is for work without a browser, such as CI, with the key of one project and environment.
+
 ## Install
 
 Get a **sandbox** secret key (`sk_test_…`) in the Billstrato console under Keys. Without a key the docs tools still work.

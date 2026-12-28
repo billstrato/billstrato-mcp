@@ -4,7 +4,7 @@
 
 Billstrato is not a payment service provider and never holds money: merchants connect their own provider accounts. It is not a merchant of record. Only Apple and the customer can refund or cancel App Store purchases.
 
-How to integrate (for agents): read https://billstrato.com/docs/agents.md first. It has the workflow, the MCP server (npx -y @billstrato/mcp) and the SDK per stack. The facts every integration must handle (events, states, error codes, provider limits) are in https://billstrato.com/atlas.json, and the API is in https://billstrato.com/openapi.json.
+How to integrate (for agents): read https://billstrato.com/docs/agents.md first. It has the workflow, the MCP server (https://mcp.billstrato.com/mcp, sign in with Billstrato) and the SDK per stack. The facts every integration must handle (events, states, error codes, provider limits) are in https://billstrato.com/atlas.json, and the API is in https://billstrato.com/openapi.json.
 
 ## Start
 

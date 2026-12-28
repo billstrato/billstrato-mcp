@@ -1,6 +1,7 @@
 // Copies the agent docs (llms-full.txt, atlas.json, openapi.json) from the
 // website's sources into data/, so the server answers offline and in the
-// version it was released with. Run inside the Billstrato monorepo:
+// version it was released with. The hosted server (mcp.billstrato.com) gets the
+// two files its docs tools read. Run inside the Billstrato monorepo:
 //
 //   node scripts/bundle-docs.mjs
 //
@@ -15,6 +16,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const website = resolve(here, "../../../website");
 const esbuild = createRequire(import.meta.url)("esbuild");
 const out = resolve(here, "../data");
+const hosted = resolve(here, "../../../server/mcp/tools/docs");
 const tmp = resolve(here, "../.bundle-docs.mjs");
 
 await esbuild.build({
@@ -41,7 +43,8 @@ try {
   const files = agentFiles(markdown);
   mkdirSync(out, { recursive: true });
   for (const name of ["llms-full.txt", "atlas.json", "openapi.json", "llms.txt"]) writeFileSync(resolve(out, name), files[name]);
-  console.log(`data/: ${Object.keys(files).length} agent files read, 4 bundled`);
+  for (const name of ["llms-full.txt", "atlas.json"]) writeFileSync(resolve(hosted, name), files[name]);
+  console.log(`data/: ${Object.keys(files).length} agent files read, 4 bundled, 2 of them for server/mcp/tools/docs too`);
 } finally {
   rmSync(tmp, { force: true });
 }
