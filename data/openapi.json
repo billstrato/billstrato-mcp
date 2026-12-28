@@ -5477,7 +5477,7 @@
       "post": {
         "operationId": "startImport",
         "summary": "Import customers and purchases",
-        "description": "Import customers and purchases. source is revenuecat_csv, revenuecat_api, stripe, app_store, play_store or csv; options takes stripe_match, revenuecat_project_id and, for a revenuecat_api dry run only, preview_customers (check only the first N customers). Store ids are looked up at Apple, Google and Stripe; only their answer unlocks anything. Webhooks stay quiet unless send_events. See Switching to Billstrato.",
+        "description": "Import customers and purchases. source is revenuecat_csv, revenuecat_api, stripe, app_store, play_store or csv; options takes stripe_match, revenuecat_project_id and, for a revenuecat_api dry run only, preview_customers (check only the first N customers). For revenuecat_api, take_over_web_billing moves RevenueCat Web Billing subscriptions into your Stripe account; it takes web_prices (RevenueCat product to price id) and, where Stripe is ambiguous, stripe_customers (app_user_id to Stripe customer). Store ids are looked up at Apple, Google and Stripe; only their answer unlocks anything. Webhooks stay quiet unless send_events. See Switching to Billstrato.",
         "tags": [
           "Project and analytics"
         ],

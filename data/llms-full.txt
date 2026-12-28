@@ -1310,7 +1310,7 @@ Keep your Stripe account and your subscriptions. Billstrato reads them (import b
 1. **Connect the providers** in Billstrato with the same accounts: App Store (In-App Purchase key), Google Play (service account), Stripe. Map or import the catalog, so every store product has its Billstrato product and entitlements.
 2. **Forward the store notifications.** Apple sends App Store Server Notifications to one URL only. Put Billstrato's URL into App Store Connect and let Billstrato forward every notification, unchanged, to your old URL (for RevenueCat: the Apple server-to-server URL from its dashboard). Both systems now see every renewal. Google Play: add a second Pub/Sub push subscription for Billstrato; the old one stays. Stripe: Billstrato adds its own webhook endpoint; the old one stays.
 3. **Import** the existing customers and purchases (below). Start with a dry run, read the report, then run it for real. Imports are safe to repeat.
-4. **Ship the app update** that uses the Billstrato SDK. Older app versions keep working: they still talk to the old system, and the store notifications keep Billstrato up to date. StoreKit 1 apps can send their app receipt to Billstrato as it is.
+4. **Ship the app update** that uses the Billstrato SDK. Older app versions keep working: they still talk to the old system, and the store notifications keep Billstrato up to date. Billstrato recognizes the account ids RevenueCat's SDKs put into a purchase (the app user id as Apple's `appAccountToken` when it is a UUID, its SHA-256 at Google), so a new purchase in an old app version lands on the right customer. A purchase that arrives before Billstrato knows the customer waits and is attached as soon as your server or app names the `app_user_id`. StoreKit 1 apps can send their app receipt to Billstrato as it is.
 5. **Compare** for a week: entitlements in Billstrato against the old system for the same users.
 6. **Switch off** the forwarding and the old webhooks.
 
@@ -1320,7 +1320,7 @@ Keep your Stripe account and your subscriptions. Billstrato reads them (import b
 
 | Source | What you give | How a row becomes a purchase |
 |---|---|---|
-| RevenueCat export | The transactions file of a scheduled data export in CSV format, as `.csv` or the `.csv.gz` RevenueCat delivers (the console unpacks it; Parquet is not read) | App Store: looked up at Apple by the original transaction id. Google Play: the export only knows the order id, so the purchase is linked to the customer and granted until its end date; the first Google notification attaches it for good. Promotional: a grant until the end date. Stripe: looked up at Stripe. |
+| RevenueCat export | The transactions file of a scheduled data export in CSV format, as `.csv` or the `.csv.gz` RevenueCat delivers (the console unpacks it; Parquet is not read) | App Store: looked up at Apple by the original transaction id. Google Play: the export only knows the order id. Billstrato asks Google which purchase it belongs to and imports that one; if Google does not say (the service account needs *View financial data*), the purchase is linked to the customer and granted until its end date, and the first Google notification attaches it for good. Promotional: a grant until the end date. Stripe: looked up at Stripe. |
 | RevenueCat API | A RevenueCat secret API key (v2) and the project id | Every customer's subscriptions and purchases (API v2) are read page by page, only those of the import's environment, and the aliases of customers who bought something; store ids are looked up at Apple, Google and Stripe. Customers without a purchase are not imported: your app creates them when the user signs in. Google one-time purchases take their Google product id from the RevenueCat product. Requests stay below RevenueCat's 480 per minute; when RevenueCat asks to slow down, the import waits and continues. The key is sealed for the run and deleted when it ends. |
 | App Store | A list of original transaction ids | Looked up at Apple. The `appAccountToken` names the customer if your app set it; otherwise the purchase waits under the Apple id until your app signs in. |
 | Google Play | A list of purchase tokens (`product_id:token` for one-time products) | Looked up at Google. |
@@ -1328,6 +1328,29 @@ Keep your Stripe account and your subscriptions. Billstrato reads them (import b
 | CSV | `app_user_id, provider, store_id, product_id, email, entitlements, expires_at` | Like the store lists above. `provider` `grant` gives the entitlements until `expires_at` without a store. |
 
 **Large RevenueCat projects: use the export.** RevenueCat's customer list does not say who bought something, so the API import has to check every customer, also everyone who only opened the app once: two requests per customer at RevenueCat's limit, about 13,000 customers an hour. A project with 100,000 users takes most of a day, a dry run as well. The scheduled data export holds only the purchases and imports in minutes: in RevenueCat, Integrations → Scheduled data exports, add an export in CSV format to your storage bucket, and upload the transactions file as *RevenueCat export*. To look at the API import first, give a dry run a quick check (`options.preview_customers`, for example 500): it reads only the first customers and finishes in minutes. A real import always reads every customer; `preview_customers` is refused there.
+
+### RevenueCat Web Billing
+
+Subscriptions sold with RevenueCat Web Billing are charged by RevenueCat itself through your Stripe account. Stripe holds the customer and the saved payment method, but no subscription, so there is nothing to look up. The import from the RevenueCat API can move them:
+
+```json
+{
+  "source": "revenuecat_api",
+  "dry_run": true,
+  "api_key": "sk_…",
+  "options": {
+    "revenuecat_project_id": "proj1ab2c3d4",
+    "take_over_web_billing": true,
+    "web_prices": { "pro_monthly_web": "<price id in Billstrato>" }
+  }
+}
+```
+
+`web_prices` names the catalog price for each RevenueCat product; the price must exist at Stripe. The key needs write access to *Customer information* in addition, because Billstrato stops the renewal at RevenueCat.
+
+For every running subscription Billstrato finds the Stripe customer who paid it, creates a Stripe subscription whose first charge is due when the paid period ends, tells RevenueCat to stop renewing, and asks RevenueCat again whether it stopped. If RevenueCat goes on renewing, the Stripe subscription is removed again: only one of the two ever charges. The customer keeps the paid time, pays nothing at the move and enters nothing again. A trial keeps its end. A subscription that was already canceled runs out without another charge.
+
+The dry run names the Stripe customer, the amount and the date of the next charge for every subscription. Read it before the real run. The customer is found by metadata that names the subscriber, then by e-mail, then by amount and time of the payment, and only if exactly one fits; `options.stripe_customers` (`{"<app_user_id>": "cus_…"}`) settles the others. Rows end as `taken_over`, or as `not_taken_over` with the reason: nothing changed then, and RevenueCat keeps charging. A subscription that renews within two hours, has an unpaid renewal or a planned product change is left for a later run. Repeating the import never moves a subscription twice.
 
 **Progress.** While an import collects, the console shows how many customers it has checked, how many had purchases, the rows found, the requests per second, how often RevenueCat slowed it down and how long it has been running; RevenueCat does not say how many customers a project has, so there is no percentage until the rows are known. While rows are processed it shows the position and the time left. `GET /api/v1/imports/get` and `/imports/list` return the same figures in `progress`.
 
@@ -1337,7 +1360,7 @@ Keep your Stripe account and your subscriptions. Billstrato reads them (import b
 
 **Conflicts are reported, not resolved.** If a purchase already belongs to another customer in Billstrato, the row is reported as a conflict and left alone.
 
-**Report.** Each row ends as `imported`, `updated`, `granted`, `linked`, `conflict`, `unmatched` (the store does not know the id in this environment), `skipped` (unsupported store, unknown entitlement, ended access) or `failed`. A dry run reports `would_import`, `would_update`, `would_grant` and `would_link`.
+**Report.** Each row ends as `imported`, `updated`, `granted`, `linked`, `conflict`, `unmatched` (the store does not know the id in this environment), `skipped` (unsupported store, unknown entitlement, ended access) or `failed`. RevenueCat Web Billing adds `taken_over` and `not_taken_over`. A dry run reports `would_import`, `would_update`, `would_grant`, `would_link` and `would_take_over`.
 
 Sandbox purchases go into the sandbox environment, production into production: run the import once per environment.
 
@@ -2018,7 +2041,7 @@ Writes are declarative. Send them on every deploy.
 - `GET /providers/catalog`: Supported providers and capabilities.
 - `POST /providers/verify`: Check stored credentials. Fields: provider, app_id? (? = optional).
 - `POST /providers/forwarding`: Pass every App Store or Google Play notification on to a second URL, unchanged and still signed (for example RevenueCat while you switch). Empty url stops it. Fields: provider, app_id?, url? (? = optional).
-- `POST /imports/start`: Import customers and purchases. source is revenuecat_csv, revenuecat_api, stripe, app_store, play_store or csv; options takes stripe_match, revenuecat_project_id and, for a revenuecat_api dry run only, preview_customers (check only the first N customers). Store ids are looked up at Apple, Google and Stripe; only their answer unlocks anything. Webhooks stay quiet unless send_events. See Switching to Billstrato. Fields: source, dry_run?, send_events?, csv?, ids?, options?, api_key? (? = optional).
+- `POST /imports/start`: Import customers and purchases. source is revenuecat_csv, revenuecat_api, stripe, app_store, play_store or csv; options takes stripe_match, revenuecat_project_id and, for a revenuecat_api dry run only, preview_customers (check only the first N customers). For revenuecat_api, take_over_web_billing moves RevenueCat Web Billing subscriptions into your Stripe account; it takes web_prices (RevenueCat product to price id) and, where Stripe is ambiguous, stripe_customers (app_user_id to Stripe customer). Store ids are looked up at Apple, Google and Stripe; only their answer unlocks anything. Webhooks stay quiet unless send_events. See Switching to Billstrato. Fields: source, dry_run?, send_events?, csv?, ids?, options?, api_key? (? = optional).
 - `GET /imports/get`: Progress, counts per outcome and the report of rows that did not go through. progress has customers_checked, customers_with_purchases, api_calls, rate_limited(_seconds), pages, elapsed_seconds, customers_per_min, calls_per_second and, where a total is known, estimate_seconds. Fields: import_id (? = optional).
 - `GET /imports/list`: The last 50 imports.
 - `POST /imports/cancel`: Stop a running import. What is done stays. Fields: import_id (? = optional).

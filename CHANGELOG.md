@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6 (2026-12-28)
+
+- Maintenance release.
+
 ## 0.1.5 (2026-12-28)
 
 - **Customers have no name here any more.** Names, e-mail and postal addresses, phone numbers, bank details, tax ids, attributes, metadata and notes come back as `[hidden]`, also inside texts and errors. An `app_user_id` that could be a name or an address becomes an alias (`alias_…`), which every tool takes back in its place.
