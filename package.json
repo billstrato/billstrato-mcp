@@ -1,6 +1,6 @@
 {
   "name": "@billstrato/mcp",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Billstrato MCP server: lets coding agents (Claude Code, Cursor, Codex, Windsurf) read the Billstrato docs and atlas, set up the catalog, look up customers and test billing in the sandbox.",
   "license": "MIT",
   "homepage": "https://billstrato.com/docs/agents",

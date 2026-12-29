@@ -2240,9 +2240,11 @@ EntitlementGate(client: purchases.client, entitlement: 'pro', fallback: const Pa
 
 // Paywall and purchase
 final offering = (await purchases.client.getPaywall(platform: purchases.platform)).current!;
+final products = await purchases.storeProducts(offering.packages); // products['monthly']?.price: "11,99 €", from the store
 final result = await purchases.purchase(offering.packages.first);
 if (result.outcome == PurchaseOutcome.purchased) showThanks();
 
+await purchases.syncPending(); // after sign-in and on resume: delivers what was paid in the meantime
 await purchases.restore();
 await purchases.manageSubscription(androidPackageName: 'com.example.app');
 ```
@@ -2250,6 +2252,7 @@ await purchases.manageSubscription(androidPackageName: 'com.example.app');
 What the package does for you:
 
 - **StoreKit 2 and Play Billing.** The purchase carries the Billstrato customer id (`appAccountToken` on iOS, `obfuscatedAccountId` on Android). The signed transaction or purchase token goes to Billstrato, and the store transaction is finished only after Billstrato has it, so nothing is lost when the network drops.
+- **Plan changes.** Buying another base plan of a running Google Play subscription changes it instead of selling a second one; the App Store does the same inside a subscription group.
 - **Promotion codes.** `resolveDiscount(code, platform:)` returns an `AppleOfferCode` (personal one-time code with its redeem link), an `ApplePromotionalOffer` (signed for you), a `GoogleOffer` (the exact Play offer to buy) or a `CheckoutDiscount` for the web.
 - **Anonymous customers** are remembered with shared_preferences until your server aliases them to an account.
 - **Referrals**: `attributeInstallReferrer(raw)` with the string from `play_install_referrer`.
