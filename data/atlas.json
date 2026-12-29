@@ -4638,7 +4638,7 @@
   "edge_cases": [
     {
       "title": "Free trial reuse",
-      "what": "One free trial per customer and access (same entitlements), across providers, ever. A second checkout gets no trial.",
+      "what": "A free trial is for customers who never had this access (same entitlements), on a trial or paid, with any provider or in the system they were imported from. Everyone else checks out without a trial.",
       "doc": "concepts"
     },
     {

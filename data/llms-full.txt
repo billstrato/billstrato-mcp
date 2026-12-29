@@ -328,7 +328,7 @@ A wall, not a flag. Customers, keys, providers and webhooks exist once per side.
 
 ## Special cases
 
-Family Sharing, restores on another account, subscribing twice, one free trial per access, paying twice, erasing a paying customer, late SEPA payments, refunds of old periods, won chargebacks, credits: all are handled by Billstrato. The atlas (`/docs/atlas`, `/atlas.json`) lists every one with the events it sends.
+Family Sharing, restores on another account, subscribing twice, a free trial only for customers who never had the access, paying twice, erasing a paying customer, late SEPA payments, refunds of old periods, won chargebacks, credits: all are handled by Billstrato. The atlas (`/docs/atlas`, `/atlas.json`) lists every one with the events it sends.
 
 
 ---
@@ -972,7 +972,7 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 
 ### Free trial reuse
 
-One free trial per customer and access (same entitlements), across providers, ever. A second checkout gets no trial.
+A free trial is for customers who never had this access (same entitlements), on a trial or paid, with any provider or in the system they were imported from. Everyone else checks out without a trial.
 
 ### Paying twice
 
