@@ -1268,7 +1268,7 @@ TestFlight testers get the same free day. If you hand out a public TestFlight li
 
 ## Google Play (license testing)
 
-Google has no separate sandbox: test purchases run in your real app on the Play Console, made by **license testers**.
+Google has no separate sandbox: test purchases run in your real app on the Play Console, made by **license testers**. For the same reason Billstrato's sandbox never creates or changes products at Google. Create them in Play Console and map them to your prices.
 
 1. Google Cloud: create a service account, enable the **Google Play Android Developer API**, download its JSON key.
 2. Play Console → **Users and permissions**: invite the service account with *View financial data* and *Manage orders and subscriptions*.
@@ -1870,7 +1870,11 @@ Needs an In-App Purchase key with its issuer and key id, and the bundle id. Copy
 
 ## Google Play
 
-Needs a service account with access to orders and subscriptions. Prices become base plans in your home region and Google converts the others. Notifications come through Pub/Sub.
+Needs a service account with access to orders and subscriptions. Notifications come through Pub/Sub.
+
+**Products.** In production Billstrato can create them for you: a price becomes a base plan in your home region and Google converts the others. The service account needs the permission **Manage store presence** for that. Without it nothing is changed at Google: create the products in Play Console and map them to your prices. Billstrato waits two minutes after a product was saved, so a mapping that follows in the next request always wins.
+
+The **sandbox never changes products at Google**. Google has one catalog for tests and for real customers, so a test price would reach your live app. Map the existing products in the sandbox.
 
 Give the service account **View financial data** too: Billstrato then reads each order and books what the customer really paid (an introductory price, the tax) at the time Google charged it, and the exact amount of every full or partial refund. Without it, Billstrato books the recurring list price.
 
