@@ -411,11 +411,12 @@ Retries after: 10 s, 1 min, 10 min, 1 h, 6 h, 24 h.
 | `subscription.paused` | Paused, no access | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
 | `subscription.payment_failed` | A renewal failed and access ended | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
 | `subscription.pending` | Waiting for the first payment, for example SEPA or 3-D Secure | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
-| `subscription.price_change_accepted` | The customer agreed to the new price | customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases) |  |
-| `subscription.price_change_applied` | The subscription renews at the new price from now on | customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases) |  |
-| `subscription.price_change_declined` | The customer did not agree; the subscription ends with the paid period | customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases) |  |
-| `subscription.price_change_pending` | The store asked the customer to agree to a new price | customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases) |  |
-| `subscription.price_change_scheduled` | A price migration was planned for this subscription; tell the customer (consent_url for increases) | customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases) |  |
+| `subscription.price_change_accepted` | The customer agreed to the new price | customer, subscription, migration_id, mode, effective_at, old_price and new_price {id, amount_minor, currency}, handled_by (billstrato or store), consent_url (for increases) | Billstrato writes no e-mail to your customers: send one from your server on scheduled, and on reminder (a week before an increase nobody answered). With handled_by store, Apple or Google asks the customer itself. |
+| `subscription.price_change_applied` | The subscription renews at the new price from now on | customer, subscription, migration_id, mode, effective_at, old_price and new_price {id, amount_minor, currency}, handled_by (billstrato or store), consent_url (for increases) | Billstrato writes no e-mail to your customers: send one from your server on scheduled, and on reminder (a week before an increase nobody answered). With handled_by store, Apple or Google asks the customer itself. |
+| `subscription.price_change_declined` | The customer did not agree; the subscription ends with the paid period | customer, subscription, migration_id, mode, effective_at, old_price and new_price {id, amount_minor, currency}, handled_by (billstrato or store), consent_url (for increases) | Billstrato writes no e-mail to your customers: send one from your server on scheduled, and on reminder (a week before an increase nobody answered). With handled_by store, Apple or Google asks the customer itself. |
+| `subscription.price_change_pending` | The store asked the customer to agree to a new price | customer, subscription, migration_id, mode, effective_at, old_price and new_price {id, amount_minor, currency}, handled_by (billstrato or store), consent_url (for increases) | Billstrato writes no e-mail to your customers: send one from your server on scheduled, and on reminder (a week before an increase nobody answered). With handled_by store, Apple or Google asks the customer itself. |
+| `subscription.price_change_reminder` | A week before the date of an increase the customer has not answered: remind them (consent_url) | customer, subscription, migration_id, mode, effective_at, old_price and new_price {id, amount_minor, currency}, handled_by (billstrato or store), consent_url (for increases) | Billstrato writes no e-mail to your customers: send one from your server on scheduled, and on reminder (a week before an increase nobody answered). With handled_by store, Apple or Google asks the customer itself. |
+| `subscription.price_change_scheduled` | A price migration was planned for this subscription; tell the customer (consent_url for increases) | customer, subscription, migration_id, mode, effective_at, old_price and new_price {id, amount_minor, currency}, handled_by (billstrato or store), consent_url (for increases) | Billstrato writes no e-mail to your customers: send one from your server on scheduled, and on reminder (a week before an increase nobody answered). With handled_by store, Apple or Google asks the customer itself. |
 | `subscription.product_changed` | Upgraded, downgraded or crossgraded | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
 | `subscription.reactivated` | Bought again after it ended | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
 | `subscription.renewed` | A new period was paid | customer {id, app_user_id}, subscription {id, provider, status, product, price, period_end, auto_renew, ownership, …} |  |
@@ -853,6 +854,7 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 | `billstrato.price_archived` | 409 | … is no longer sold | Sell the product's current price instead. |
 | `billstrato.price_mismatch` | 400 | The price belongs to …, not … | Migrations: choose a new price with the same currency and billing period. Comps: the price_uuid must belong to the product you name, or send only one of them. |
 | `billstrato.price_not_found` | 404 | price not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
+| `billstrato.price_not_synced` | 409 | The payment provider does not have this price yet. Try again in a moment. | Retry in a few seconds. If it stays, open the product in the console: it shows why the provider refused the price, for example a restricted key without the permission to write prices. |
 | `billstrato.price_required` | 403 | Clients can only buy catalog prices | Clients can only buy catalog prices; create the price in the catalog. |
 | `billstrato.product_grants_nothing` | 400 | … unlocks no entitlement. Add entitlements to the product first. | Add entitlements to the product before giving it as a comp. |
 | `billstrato.product_kind_fixed` | 409 | The kind of a product cannot change | Create a new product instead of changing its kind. |
@@ -1032,7 +1034,7 @@ Events: `product.entitlements_changed`, `customer.product_changed`
 
 Running subscriptions keep their price. A migration moves them with at least 30 days notice; increases need the customer's consent, otherwise the subscription ends with its paid period.
 
-Events: `subscription.price_change_scheduled`, `subscription.price_change_accepted`, `subscription.price_change_declined`, `subscription.price_change_applied`
+Events: `subscription.price_change_scheduled`, `subscription.price_change_reminder`, `subscription.price_change_accepted`, `subscription.price_change_declined`, `subscription.price_change_applied`
 
 ### Restores on another account
 
@@ -1930,7 +1932,9 @@ A new price never moves running subscriptions by itself. To move them, start a p
 | Google Play | Google switches it | Google asks the customer; Billstrato follows the answer |
 | App Store | Set it in App Store Connect | Set it in App Store Connect; Apple asks for consent where needed |
 
-Every subscription in a migration gets `subscription.price_change_scheduled` with a `consent_url` for increases, and later `…_accepted`, `…_declined` or `…_applied`.
+Every subscription in a migration gets `subscription.price_change_scheduled` with a `consent_url` for increases, and later `…_accepted`, `…_declined` or `…_applied`. A week before the date, everybody who has not answered an increase gets `subscription.price_change_reminder`.
+
+Billstrato does not write to your customers. Send them an e-mail in your own name when these two events arrive: the old and the new price, the date and the `consent_url`. Skip the events with `handled_by: "store"`, Apple and Google ask on their own.
 
 ## What happens when a provider is down?
 

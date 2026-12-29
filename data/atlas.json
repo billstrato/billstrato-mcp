@@ -345,32 +345,38 @@
     {
       "type": "subscription.price_change_accepted",
       "when": "The customer agreed to the new price",
-      "data": "customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases)",
-      "note": null
+      "data": "customer, subscription, migration_id, mode, effective_at, old_price and new_price {id, amount_minor, currency}, handled_by (billstrato or store), consent_url (for increases)",
+      "note": "Billstrato writes no e-mail to your customers: send one from your server on scheduled, and on reminder (a week before an increase nobody answered). With handled_by store, Apple or Google asks the customer itself."
     },
     {
       "type": "subscription.price_change_applied",
       "when": "The subscription renews at the new price from now on",
-      "data": "customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases)",
-      "note": null
+      "data": "customer, subscription, migration_id, mode, effective_at, old_price and new_price {id, amount_minor, currency}, handled_by (billstrato or store), consent_url (for increases)",
+      "note": "Billstrato writes no e-mail to your customers: send one from your server on scheduled, and on reminder (a week before an increase nobody answered). With handled_by store, Apple or Google asks the customer itself."
     },
     {
       "type": "subscription.price_change_declined",
       "when": "The customer did not agree; the subscription ends with the paid period",
-      "data": "customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases)",
-      "note": null
+      "data": "customer, subscription, migration_id, mode, effective_at, old_price and new_price {id, amount_minor, currency}, handled_by (billstrato or store), consent_url (for increases)",
+      "note": "Billstrato writes no e-mail to your customers: send one from your server on scheduled, and on reminder (a week before an increase nobody answered). With handled_by store, Apple or Google asks the customer itself."
     },
     {
       "type": "subscription.price_change_pending",
       "when": "The store asked the customer to agree to a new price",
-      "data": "customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases)",
-      "note": null
+      "data": "customer, subscription, migration_id, mode, effective_at, old_price and new_price {id, amount_minor, currency}, handled_by (billstrato or store), consent_url (for increases)",
+      "note": "Billstrato writes no e-mail to your customers: send one from your server on scheduled, and on reminder (a week before an increase nobody answered). With handled_by store, Apple or Google asks the customer itself."
+    },
+    {
+      "type": "subscription.price_change_reminder",
+      "when": "A week before the date of an increase the customer has not answered: remind them (consent_url)",
+      "data": "customer, subscription, migration_id, mode, effective_at, old_price and new_price {id, amount_minor, currency}, handled_by (billstrato or store), consent_url (for increases)",
+      "note": "Billstrato writes no e-mail to your customers: send one from your server on scheduled, and on reminder (a week before an increase nobody answered). With handled_by store, Apple or Google asks the customer itself."
     },
     {
       "type": "subscription.price_change_scheduled",
       "when": "A price migration was planned for this subscription; tell the customer (consent_url for increases)",
-      "data": "customer, subscription, migration {id, from_price, to_price, effective_at, mode}, consent_url (for increases)",
-      "note": null
+      "data": "customer, subscription, migration_id, mode, effective_at, old_price and new_price {id, amount_minor, currency}, handled_by (billstrato or store), consent_url (for increases)",
+      "note": "Billstrato writes no e-mail to your customers: send one from your server on scheduled, and on reminder (a week before an increase nobody answered). With handled_by store, Apple or Google asks the customer itself."
     },
     {
       "type": "subscription.product_changed",
@@ -3839,6 +3845,14 @@
       "what_to_do": "Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created."
     },
     {
+      "code": "billstrato.price_not_synced",
+      "statuses": [
+        409
+      ],
+      "message": "The payment provider does not have this price yet. Try again in a moment.",
+      "what_to_do": "Retry in a few seconds. If it stays, open the product in the console: it shows why the provider refused the price, for example a restricted key without the permission to write prices."
+    },
+    {
       "code": "billstrato.price_required",
       "statuses": [
         403
@@ -4720,6 +4734,7 @@
       "what": "Running subscriptions keep their price. A migration moves them with at least 30 days notice; increases need the customer's consent, otherwise the subscription ends with its paid period.",
       "events": [
         "subscription.price_change_scheduled",
+        "subscription.price_change_reminder",
         "subscription.price_change_accepted",
         "subscription.price_change_declined",
         "subscription.price_change_applied"
