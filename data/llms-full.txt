@@ -1507,7 +1507,7 @@ Put `url` behind your "Manage subscription" button or into an e-mail. When it is
 | Google Play | The subscription in the Play Store, opened at the right product. |
 | Klarna | One-time payments only, nothing to manage. |
 
-With several running subscriptions the link first shows the list. `direct_url` is the provider page for right now; Stripe portal sessions expire after a few minutes, so do not store it. Apps without a server call `POST /client/subscriptions/manage_link` with the customer token; that link lasts an hour.
+With several running subscriptions the link first shows the list. Every page Billstrato shows here links back to your `return_url`. `direct_url` is the provider page for right now; Stripe portal sessions expire after a few minutes, so do not store it. Apps without a server call `POST /client/subscriptions/manage_link` with the customer token; that link lasts an hour.
 
 Anyone with the link can cancel, so hand it only to the customer, and keep the time short.
 
