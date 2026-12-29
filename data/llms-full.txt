@@ -729,7 +729,7 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 | `billstrato.customer_not_found` | 404 | customer not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.discount_already_used` | 409 | This customer has already used this code | The customer has used this code as often as max_per_customer allows (open checkouts count until they expire), or already redeemed this store offer. Check out without the code. |
 | `billstrato.discount_currency` | 409 | This code is for … | Use the code with the currency it was made for. |
-| `billstrato.discount_first_purchase_only` | 409 | This code is for a first purchase only | The code is for customers who never paid in this project. Check out without the code. |
+| `billstrato.discount_first_purchase_only` | 409 | This code is for a first purchase only | The code is for customers who never paid in this project (on a code for one subscription product: never paid for a subscription). Check out without the code. |
 | `billstrato.discount_not_applicable` | 409 | This code does not apply to these items | The code is limited to other products. |
 | `billstrato.discount_not_available_on_platform` | 409 | This code has no App Store offer. Apple only accepts its own offer codes in apps, so the merchant has to set one up. | Set the code up as an App Store or Google Play offer before using it in the app. |
 | `billstrato.discount_not_found` | 404 | discount not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
@@ -1470,7 +1470,7 @@ Klarna with your own contract uses the provider `klarna` and is for one-time pay
 
 ## Promotion codes
 
-Create a code in the console (Catalog → Discounts) or with `POST /catalog/discounts/upsert`, and pass it as `discount_code`. Sending the same code again on every deploy is fine: the name, `max_redemptions`, `max_per_customer`, `first_purchase_only` and `expires_at` follow what you send, and an archived code works again. `max_redemptions` counts sandbox and production separately: test checkouts never use up a live code.
+Create a code in the console (Catalog → Discounts) or with `POST /catalog/discounts/upsert`, and pass it as `discount_code`. Sending the same code again on every deploy is fine: the name, `max_redemptions`, `max_per_customer`, `first_purchase_only` and `expires_at` follow what you send, and an archived code works again. `first_purchase_only` keeps the code for customers who never paid; on a code for one subscription product, one-time purchases such as credit packs do not count. `max_redemptions` counts sandbox and production separately: test checkouts never use up a live code.
 
 What a code is worth cannot change, because buyers were promised it and coupons at Stripe are fixed too. An upsert with another type, percentage or amount, currency, duration or product answers `409 discount_value_fixed` and changes nothing. Create a new code, then stop the old one with `POST /catalog/discounts/archive`.
 

@@ -2850,7 +2850,7 @@
         409
       ],
       "message": "This code is for a first purchase only",
-      "what_to_do": "The code is for customers who never paid in this project. Check out without the code."
+      "what_to_do": "The code is for customers who never paid in this project (on a code for one subscription product: never paid for a subscription). Check out without the code."
     },
     {
       "code": "billstrato.discount_not_applicable",

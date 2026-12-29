@@ -694,7 +694,7 @@
                   },
                   "first_purchase_only": {
                     "type": "boolean",
-                    "description": "Only for customers who never paid in this project"
+                    "description": "Only for customers who never paid in this project. On a code for one subscription product, one-time purchases do not count."
                   }
                 }
               }
