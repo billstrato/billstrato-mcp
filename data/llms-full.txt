@@ -1965,7 +1965,7 @@ In the EU, a bank may ask the customer to confirm a renewal (strong customer aut
 
 ## Refund requests at Apple
 
-When a customer asks Apple for a refund of an in-app purchase, Apple may ask how much was used, within 12 hours. You always get `refund.requested`. If you turn on **Answer Apple's refund questions** in the project settings, Billstrato answers for you: delivered or not, how much of the bought credits are spent, and your refund preference. Apple only accepts the answer if the customer agreed to share it, so turn it on only when your app's terms ask for that consent.
+When a customer asks Apple for a refund of an in-app purchase, Apple may ask how much was used, within 12 hours. You always get `refund.requested`. If you turn on **Answer Apple's refund questions** in the project settings, Billstrato answers for you: delivered or not, how much of the bought credits are spent, and your refund preference. If Apple then pays back a part, Billstrato books that amount and takes the same share of the credits back. Apple only accepts the answer if the customer agreed to share it, so turn it on only when your app's terms ask for that consent.
 
 ## Currencies without decimals
 
