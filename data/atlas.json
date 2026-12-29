@@ -3879,6 +3879,14 @@
       "what_to_do": "Name the product (identifier) or one of its prices (price_uuid)."
     },
     {
+      "code": "billstrato.production_only",
+      "statuses": [
+        409
+      ],
+      "message": "The sandbox accepts test purchases anyway. The option belongs to production.",
+      "what_to_do": "The option belongs to the production environment; the sandbox takes test purchases without it."
+    },
+    {
       "code": "billstrato.project_archived",
       "statuses": [
         403

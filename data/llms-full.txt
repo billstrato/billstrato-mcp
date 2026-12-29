@@ -324,7 +324,7 @@ Every change is sent to your endpoint as a signed event with a stable id. Delive
 
 ## Sandbox and production
 
-A wall, not a flag. Customers, keys, providers and webhooks exist once per side. Sandbox: test keys, simulated purchases (`POST /events/simulate`), provider test modes; nothing is real. Production: live keys, real money, simulations refused. A live key is refused in the sandbox and a test key in production; Apple sandbox receipts or Google license testers never unlock anything in production.
+A wall, not a flag. Customers, keys, providers and webhooks exist once per side. Sandbox: test keys, simulated purchases (`POST /events/simulate`), provider test modes; nothing is real. Production: live keys, real money, simulations refused. A live key is refused in the sandbox and a test key in production; Apple sandbox receipts or Google license testers never unlock anything in production. One exception you turn on yourself: [App Review and TestFlight](/docs/sandboxes) can get a free day in the live app.
 
 ## Special cases
 
@@ -858,6 +858,7 @@ Errors answer `{ "error": message, "error_code": code }`. Retry only 409 request
 | `billstrato.product_kind_fixed` | 409 | The kind of a product cannot change | Create a new product instead of changing its kind. |
 | `billstrato.product_not_found` | 404 | product not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.product_required` | 400 | Name the product (identifier) or one of its prices (price_uuid) | Name the product (identifier) or one of its prices (price_uuid). |
+| `billstrato.production_only` | 409 | The sandbox accepts test purchases anyway. The option belongs to production. | The option belongs to the production environment; the sandbox takes test purchases without it. |
 | `billstrato.project_archived` | 403 | The project of this key is archived | Use a key of an active project. In the console an archived project only offers its records: look up, export, erase. |
 | `billstrato.project_not_found` | 404 | project not found | Check the id or identifier, and that key, project and environment (sandbox or production) match where it was created. |
 | `billstrato.project_required` | 400 | project_uuid and environment are required | Send project_uuid and environment, or use a project-bound key. |
@@ -1249,6 +1250,19 @@ The Mollie test checkout lets you pick the outcome: *paid*, *failed*, *canceled*
 Sandbox renewals are fast: the renewal rate per tester can be set in App Store Connect (a month in a few minutes). TestFlight builds use the sandbox too, with their own daily renewal rate.
 
 **Do not test with Xcode's StoreKit configuration file.** Those transactions are signed by a local Xcode certificate, not by Apple, and Billstrato refuses them by design. Use a sandbox account on a device or TestFlight.
+
+### Before you submit to App Review
+
+Apple reviews the build that goes to the store. It carries your live key, but the reviewer pays with a sandbox account, so the purchase belongs to Apple's sandbox. Production refuses it by default, the reviewer sees a purchase that fails, and Apple may reject the app.
+
+Turn on **Providers → App Store (production) → Test purchases of App Review and TestFlight** before you submit. Such a purchase then gives the product for free for 24 hours:
+
+- It shows up as free access (a comp) with the note "App Store test purchase", not as a subscription. It books no revenue and no fee, and it is not counted in your analytics.
+- Credits of a test purchase lapse after the 24 hours.
+- Buying again or a renewal in TestFlight starts another 24 hours. A purchase Apple took back ends at once.
+- The signature and the bundle ID are checked as for a real purchase. Purchases from Xcode's StoreKit file stay refused.
+
+TestFlight testers get the same free day. If you hand out a public TestFlight link, turn the switch off again after the review.
 
 ## Google Play (license testing)
 
@@ -1657,6 +1671,7 @@ What Apple expects from you:
 - App Store Connect key with the role App Manager (in the App Store connection, next to the In-App Purchase key). Billstrato needs it to order codes and to read the offer's reference name.
 - Put the offer on the SKU it is meant for, e.g. one free month on the monthly subscription. Apple charges what the offer in App Store Connect says, whatever the discount in Billstrato says.
 - At most 10 offer code offers per subscription and one custom code each. One-time-use codes expire after at most 180 days.
+- App Review pays with a sandbox account in your live app. [Turn on test purchases](/docs/sandboxes) for the production App Store connection before you submit.
 - App Review guideline 3.1.1: inside the iOS app, discounts are only Apple offer codes or promotional offers. Never send iOS users to a web checkout with your own code.
 
 A redemption arrives as `discount.redeemed`. `personal_code: false` on a pool means someone used a code Billstrato did not give to this customer, for example a forwarded one.
@@ -2041,6 +2056,7 @@ Writes are declarative. Send them on every deploy.
 - `GET /providers/catalog`: Supported providers and capabilities.
 - `POST /providers/verify`: Check stored credentials. Fields: provider, app_id? (? = optional).
 - `POST /providers/forwarding`: Pass every App Store or Google Play notification on to a second URL, unchanged and still signed (for example RevenueCat while you switch). Empty url stops it. Fields: provider, app_id?, url? (? = optional).
+- `POST /providers/review_purchases`: App Store, production, console only: let the test purchases of App Review and TestFlight give free access for 24 hours instead of refusing them. Fields: enabled, app_id? (? = optional).
 - `POST /imports/start`: Import customers and purchases. source is revenuecat_csv, revenuecat_api, stripe, app_store, play_store or csv; options takes stripe_match, revenuecat_project_id and, for a revenuecat_api dry run only, preview_customers (check only the first N customers). For revenuecat_api, take_over_web_billing moves RevenueCat Web Billing subscriptions into your Stripe account; it takes web_prices (RevenueCat product to price id) and, where Stripe is ambiguous, stripe_customers (app_user_id to Stripe customer). Store ids are looked up at Apple, Google and Stripe; only their answer unlocks anything. Webhooks stay quiet unless send_events. See Switching to Billstrato. Fields: source, dry_run?, send_events?, csv?, ids?, options?, api_key? (? = optional).
 - `GET /imports/get`: Progress, counts per outcome and the report of rows that did not go through. progress has customers_checked, customers_with_purchases, api_calls, rate_limited(_seconds), pages, elapsed_seconds, customers_per_min, calls_per_second and, where a total is known, estimate_seconds. Fields: import_id (? = optional).
 - `GET /imports/list`: The last 50 imports.
