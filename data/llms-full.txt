@@ -1202,7 +1202,7 @@ To see what arrived, open **Webhooks → From providers** in the console: every 
 
 ## Stripe (test mode)
 
-1. In the Stripe Dashboard switch to **Test mode**, then **Developers → API keys**. Create a restricted key (`rk_test_…`) with write access to Checkout, Customers, Products, Prices, Coupons, Subscriptions, Refunds and Webhook Endpoints, and read access to Invoices, Charges, Disputes, Events and Account. A secret key `sk_test_…` also works.
+1. In the Stripe Dashboard switch to **Test mode**, then **Developers → API keys**. Create a restricted key (`rk_test_…`) with the permissions listed under [Providers](/docs/providers#stripe). A secret key `sk_test_…` also works.
 2. Paste it under **Providers → Stripe** in the sandbox. Billstrato registers the webhook itself (API version pinned), so there is nothing to copy.
 3. Save a product in the catalog. It appears in Stripe within seconds.
 
@@ -1836,7 +1836,14 @@ You keep your own contract with each provider, and the money goes straight to yo
 
 ## Stripe
 
-A restricted key is enough. Give it write access to Checkout Sessions, Customers, Products, Prices, Coupons, Subscriptions, Refunds and Webhook Endpoints, and read access to Invoices, Charges, Disputes and Account. Billstrato registers the webhook and pins the API version.
+A restricted key is enough:
+
+| Access | Permissions |
+|---|---|
+| Write | Charges and Refunds, Checkout Sessions, Coupons, Customer portal, Customers, Prices, Products, Subscriptions, Tax Rates, Webhook Endpoints |
+| Read | Balance, Disputes, Events, Invoices, Payment Intents, Payment Methods, Setup Intents |
+
+**Check now** names every permission a key lacks. Billstrato registers the webhook and pins the API version.
 
 Apple Pay, Google Pay, Link, Klarna, SEPA, iDEAL, Bancontact, EPS and TWINT are switched on in the Stripe dashboard.
 
