@@ -2240,7 +2240,7 @@ EntitlementGate(client: purchases.client, entitlement: 'pro', fallback: const Pa
 
 // Paywall and purchase
 final offering = (await purchases.client.getPaywall(platform: purchases.platform)).current!;
-final products = await purchases.storeProducts(offering.packages); // products['monthly']?.price: "11,99 €", from the store
+final products = await purchases.storeProducts(offering.packages); // products[package]?.price: "11,99 €", from the store
 final result = await purchases.purchase(offering.packages.first);
 if (result.outcome == PurchaseOutcome.purchased) showThanks();
 
