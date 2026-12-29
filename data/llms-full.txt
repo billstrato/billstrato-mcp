@@ -1328,6 +1328,8 @@ Keep your Stripe account and your subscriptions. Billstrato reads them (import b
 5. **Compare** for a week: entitlements in Billstrato against the old system for the same users.
 6. **Switch off** the forwarding and the old webhooks.
 
+RevenueCat answers for every id a customer ever had (aliases): the id before the sign-in, an account they left, the one they use now. The import keeps all of them, so your app gets the same answer whichever id it asks with. Webhooks name one id as `app_user_id` and the others in `customer.aliases`: look for your account under all of them.
+
 ## Importing
 
 **Console → Import**, or `POST /api/v1/imports/start` with a secret key. Every import runs in the background; the console shows the progress and a report of every row that could not be matched.
@@ -1374,7 +1376,7 @@ The dry run names the Stripe customer, the amount and the date of the next charg
 
 **Conflicts are reported, not resolved.** If a purchase already belongs to another customer in Billstrato, the row is reported as a conflict and left alone.
 
-**Report.** Each row ends as `imported`, `updated`, `granted`, `linked`, `conflict`, `unmatched` (the store does not know the id in this environment), `skipped` (unsupported store, unknown entitlement, ended access) or `failed`. RevenueCat Web Billing adds `taken_over` and `not_taken_over`. A dry run reports `would_import`, `would_update`, `would_grant`, `would_link` and `would_take_over`.
+**Report.** Each row ends as `imported`, `updated`, `granted`, `linked`, `conflict`, `unmatched` (the store does not know the id in this environment), `skipped` (unsupported store, unknown entitlement, ended access) or `failed`. RevenueCat Web Billing adds `taken_over` and `not_taken_over`. `other_account` is imported as well, but RevenueCat answered for a second account of yours that is a customer of its own here: the message names it, and access for it is yours to decide. A dry run reports `would_import`, `would_update`, `would_grant`, `would_link` and `would_take_over`.
 
 Sandbox purchases go into the sandbox environment, production into production: run the import once per environment.
 
@@ -1745,6 +1747,8 @@ Whatever a provider says, your server hears it in one shape.
   }
 }
 ```
+
+A customer with several ids (merged after the sign-in, or imported with the ids of the old system) has the others in `customer.aliases`. The field is missing when there are none.
 
 ## Verify the signature
 
