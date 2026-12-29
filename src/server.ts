@@ -5,7 +5,7 @@ import { getAtlas, searchDocs } from "./docs.js";
 import { FEATURES, STACKS, integrationPlan } from "./plans.js";
 import { HIDDEN, Privacy, type Rules } from "./privacy.js";
 
-export const VERSION = "0.1.17";
+export const VERSION = "0.1.18";
 
 export interface Env {
   BILLSTRATO_SECRET_KEY?: string;

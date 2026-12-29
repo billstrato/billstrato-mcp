@@ -5632,8 +5632,8 @@
     "/project/context": {
       "get": {
         "operationId": "getProjectContext",
-        "summary": "Project, environment and rights of the key, and whether AI clients of the workspace see personal data (ai_clients_see_personal_data)",
-        "description": "Project, environment and rights of the key, and whether AI clients of the workspace see personal data (ai_clients_see_personal_data).",
+        "summary": "Project, environment and rights of the key, whether AI clients of the workspace see personal data (ai_clients_see_personal_data), and the VAT of checkouts (tax: behavior, rate_bps, reduced_rate_bps, automatic)",
+        "description": "Project, environment and rights of the key, whether AI clients of the workspace see personal data (ai_clients_see_personal_data), and the VAT of checkouts (tax: behavior, rate_bps, reduced_rate_bps, automatic).",
         "tags": [
           "Project and analytics"
         ],

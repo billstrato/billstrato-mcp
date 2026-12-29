@@ -1540,6 +1540,7 @@ The links arrive in every `payment.*` webhook (`transaction.receipt_url`, `invoi
 Each project decides once, in **Settings → Tax and reporting**, whether catalog prices are **gross** (VAT included, required towards consumers in Germany by the PAngV) or **net** (VAT on top, for business buyers). Billstrato never decides whether VAT is owed; it passes your rates on and shows the right note.
 
 - **Rates**: a standard rate (19 % by default) and a reduced rate (7 %). A product with tax category `reduced` gets the reduced rate, `exempt` none, every other category the standard rate.
+- **No VAT**: a small business (§ 19 UStG) sets both rates to 0 **before the first sale and before an import of existing Stripe subscriptions**. Otherwise receipts show 19 % VAT, and VAT shown on an invoice is owed (§ 14c UStG). With 0 no tax rate goes to Stripe, and prices show as "Endpreis". Put the note about § 19 UStG in Stripe under Settings → Billing → Invoices → Default footer.
 - **Stripe**: prices carry `tax_behavior` (`inclusive` or `exclusive`) and every line a Stripe tax rate ("MwSt. 19 %") that Billstrato creates once in your account, so Stripe's receipts and invoices show the VAT. Turn on **Stripe Tax** instead to let Stripe compute VAT per buyer country (switch Stripe Tax on in your Stripe account first); products then carry a Stripe tax code.
 - **PayPal**: one-time orders list the VAT as `tax_total` for net prices; subscription plans carry the rate.
 - **Klarna**: every order line has `tax_rate` and `total_tax_amount` on gross prices, as Klarna requires.
@@ -1548,7 +1549,7 @@ Each project decides once, in **Settings → Tax and reporting**, whether catalo
 
 A Stripe price keeps its tax behaviour for life. Changing gross to net later applies to prices created afterwards; change the price once to get a new one.
 
-Paywalls get the note to print next to a price: `tax` in `GET /client/catalog` (`behavior`, `rate_bps`, `note_de` "inkl. MwSt." or "zzgl. MwSt.", `note_en`). Hosted pages show it too. Checkouts answer with `tax_minor` and `tax_behavior`.
+Paywalls get the note to print next to a price: `tax` in `GET /client/catalog` (`behavior`, `rate_bps`, `note_de` "inkl. MwSt.", "zzgl. MwSt." or, without VAT, "Endpreis", `note_en`, `automatic` with Stripe Tax). Hosted pages show it too, and `GET /project/context` has it for your server. Checkouts answer with `tax_minor` and `tax_behavior`.
 
 ## Reporting and bookkeeping
 
@@ -2064,7 +2065,7 @@ Writes are declarative. Send them on every deploy.
 
 ## Project and analytics
 
-- `GET /project/context`: Project, environment and rights of the key, and whether AI clients of the workspace see personal data (ai_clients_see_personal_data).
+- `GET /project/context`: Project, environment and rights of the key, whether AI clients of the workspace see personal data (ai_clients_see_personal_data), and the VAT of checkouts (tax: behavior, rate_bps, reduced_rate_bps, automatic).
 - `GET /health/ready`: Readiness without a key: database, Redis, worker heartbeat and queue ages. 200 ok or degraded, 503 when the service cannot do its job. /health is the liveness check.
 - `GET /console_setup/status`: Setup progress.
 - `GET /console_setup/providers`: Connected providers, without credentials.
