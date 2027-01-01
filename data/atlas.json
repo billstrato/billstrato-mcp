@@ -4673,7 +4673,7 @@
     },
     {
       "title": "Products for some customers only",
-      "what": "A product with requires_entitlement (a credit top-up for Pro) can only be bought by customers who hold that entitlement at that moment, from any source: subscription, trial, grace period, lifetime purchase, comp or grant. Checkouts from your server and from the client API, plan changes to the product, manage links and store offers follow the rule (409 entitlement_required_to_buy). It is checked when buying, not afterwards: renewals, price migrations and a payment for a checkout opened earlier go through. Apple and Google sell without asking, so apps read requires_entitlement from GET /client/catalog and hide the product; a store purchase that happens anyway is booked.",
+      "what": "A product with requires_entitlement (a credit top-up for Pro) can only be bought by customers who hold that entitlement at that moment, from any source: subscription, trial, grace period, lifetime purchase, comp or grant. Checkouts from your server and from the client API, plan changes to the product, manage links and store offers follow the rule (409 entitlement_required_to_buy). It is checked when buying, not afterwards: renewals, price migrations and a payment for a checkout opened earlier go through. Apple and Google sell without asking, so apps read requires_entitlement from GET /client/catalog and hide the product; a store purchase that happens anyway is booked. For a plan your own server gave, unknown to Billstrato, the checkout takes eligibility_checked: true with the secret key: your server vouches for the customer.",
       "doc": "checkout"
     },
     {

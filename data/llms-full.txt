@@ -987,7 +987,7 @@ Events: `subscription.duplicate`, `order.duplicate`
 
 ### Products for some customers only
 
-A product with requires_entitlement (a credit top-up for Pro) can only be bought by customers who hold that entitlement at that moment, from any source: subscription, trial, grace period, lifetime purchase, comp or grant. Checkouts from your server and from the client API, plan changes to the product, manage links and store offers follow the rule (409 entitlement_required_to_buy). It is checked when buying, not afterwards: renewals, price migrations and a payment for a checkout opened earlier go through. Apple and Google sell without asking, so apps read requires_entitlement from GET /client/catalog and hide the product; a store purchase that happens anyway is booked.
+A product with requires_entitlement (a credit top-up for Pro) can only be bought by customers who hold that entitlement at that moment, from any source: subscription, trial, grace period, lifetime purchase, comp or grant. Checkouts from your server and from the client API, plan changes to the product, manage links and store offers follow the rule (409 entitlement_required_to_buy). It is checked when buying, not afterwards: renewals, price migrations and a payment for a checkout opened earlier go through. Apple and Google sell without asking, so apps read requires_entitlement from GET /client/catalog and hide the product; a store purchase that happens anyway is booked. For a plan your own server gave, unknown to Billstrato, the checkout takes eligibility_checked: true with the secret key: your server vouches for the customer.
 
 ### Refunds
 
@@ -1449,10 +1449,11 @@ curl https://api.billstrato.com/api/v1/catalog/products/upsert \
   }'
 ```
 
-A customer without `pro` gets `409 entitlement_required_to_buy`, from your server and from the client API alike, so hiding the button is a courtesy and not the lock. `GET /client/catalog` names the rule as `product.requires_entitlement`; the client SDKs answer it with `canBuy(package)`. Show the subscription when it is false.
+A customer without `pro` gets `409 entitlement_required_to_buy`, in checkouts of your server and of the client API alike, so hiding the button is a courtesy and not the lock. `GET /client/catalog` names the rule as `product.requires_entitlement`; the client SDKs answer it with `canBuy(package)`. Show the subscription when it is false.
 
 - **Any source counts**: a subscription (also in trial or grace period), a lifetime purchase, a comp, a grant. It is the same answer as `hasEntitlement("pro")`.
 - **Checked when buying, not afterwards.** Who cancels Pro keeps the credits they bought. A checkout page opened while Pro was active can still be paid until it expires after an hour. Renewals and price migrations are never stopped.
+- **A plan you gave yourself**, for example for a contract paid by bank transfer, is unknown to Billstrato. Grant the entitlement, or send `"eligibility_checked": true` with the checkout: your server then vouches that this customer may buy. Only with the secret key; the client API has no such field.
 - **Plan changes** to such a product follow the same rule, and manage links do not offer it.
 - **App Store and Google Play sell without asking.** Check `canBuy` before you start a store purchase. If someone buys anyway, the purchase is booked: they paid for it.
 - **Omit the field to keep the rule**, so an older deploy script cannot open the product to everybody. An empty string removes it.
@@ -2013,7 +2014,7 @@ Base URL https://api.billstrato.com/api/v1. Server calls send `Authorization: Be
 
 ## Checkout and subscriptions
 
-- `POST /checkout/create` (Idempotency-Key): Start a hosted checkout. Fields: provider, app_user_id, items, success_url, cancel_url, discount_code?, payment_methods?, locale?, metadata? (? = optional).
+- `POST /checkout/create` (Idempotency-Key): Start a hosted checkout. Fields: provider, app_user_id, items, success_url, cancel_url, discount_code?, payment_methods?, locale?, metadata?, eligibility_checked? (? = optional).
 - `POST /subscriptions/cancel`: Cancel at period end or now. Fields: subscription_uuid, mode, reason? (? = optional).
 - `POST /subscriptions/resume`: Undo a cancellation or a pause. Fields: subscription_uuid (? = optional).
 - `POST /subscriptions/pause`: Pause collection. Fields: subscription_uuid, resumes_at? (? = optional).

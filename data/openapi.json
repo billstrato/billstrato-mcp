@@ -1704,6 +1704,10 @@
                   },
                   "metadata": {
                     "description": "JSON"
+                  },
+                  "eligibility_checked": {
+                    "type": "boolean",
+                    "description": "Your server has checked that this customer may buy products with requires_entitlement, for example because it gave them the plan itself."
                   }
                 }
               }
