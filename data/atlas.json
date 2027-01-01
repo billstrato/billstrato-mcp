@@ -2699,6 +2699,14 @@
       "what_to_do": "This subscription can only be canceled at the provider named in the message (App Store, Google Play). Send the customer there with the manage link."
     },
     {
+      "code": "billstrato.catalog_live",
+      "statuses": [
+        403
+      ],
+      "message": "This project sells in production, and sandbox and production share one catalog. Change it with a live key or in the console, or give the test server a project of its own.",
+      "what_to_do": "A sandbox key wrote to the catalog of a project that sells in production. Sandbox and production share the catalog, so use a live key or the console, or give the test server a project of its own."
+    },
+    {
       "code": "billstrato.change_at_provider",
       "statuses": [
         409
