@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.21 (2027-01-01)
+
+- Maintenance release.
+
 ## 0.1.20 (2027-01-01)
 
 - Maintenance release.

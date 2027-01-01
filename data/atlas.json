@@ -2703,8 +2703,8 @@
       "statuses": [
         403
       ],
-      "message": "This project sells in production, and sandbox and production share one catalog. Change it with a live key or in the console, or give the test server a project of its own.",
-      "what_to_do": "A sandbox key wrote to the catalog of a project that sells in production. Sandbox and production share the catalog, so use a live key or the console, or give the test server a project of its own."
+      "message": "This project sells in production, and sandbox and production share one catalog. A sandbox key may send what is there already, but not change it. Make the change with a live key or in the console first.",
+      "what_to_do": "A sandbox key tried to change the catalog of a project that sells in production. Sandbox and production share the catalog, so make the change with a live key or in the console first. Sending what is there already is fine."
     },
     {
       "code": "billstrato.change_at_provider",
